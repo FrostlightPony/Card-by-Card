@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using CombatStatistics.Core;
+
+namespace CombatStatistics.Application.Reports;
+
+internal readonly record struct BonusOrigin(string PlayerId,string Effect,string Source);
+internal readonly record struct TriggerOrigin(string Owner, string Source, bool Doom, string Effect = "");
+
+internal sealed partial class CardBreakdown
+{
+    public string Id { get; init; } = "";
+    public decimal Direct { get; private set; }
+    public decimal Own { get; private set; }
+    public decimal Ally { get; private set; }
+    public decimal Unsplit { get; private set; }
+    public decimal UnownedBonus {get;private set;}
+    public Dictionary<BonusOrigin,decimal> Bonuses {get;}=new();
+    public decimal Base => Direct - Own - Ally - IndirectOwned - Unsplit - UnownedBonus;
+    public decimal Triggered { get; private set; }
+    public Dictionary<(string Owner,string Source),decimal> TriggeredSources { get; }=new();
+    public Dictionary<TriggerOrigin,decimal> TriggerParts { get; }=new();
+    public decimal IndirectOwned { get; private set; }
+    public decimal EffectiveTriggered => Triggered + IndirectOwned;
+    public decimal Doom { get; private set; }
+    public decimal Bonus { get; private set; }
+    public decimal Assist { get; private set; }
+    public decimal Provided { get; private set; }
+    internal Dictionary<string,decimal> OutcomeDamage {get;}=new();
+    internal decimal Total=>Direct+Triggered-Doom+OutcomeDamage.Values.Sum();
+    public decimal Width => Direct + Triggered + Provided + OutcomeDamage.Values.Sum();
+
+    public static string CardSource(BattleReport battle, string player, string source)
+    {
+        return DeckProjection.CardSource(battle,player,source);
+    }
+
+    public static CardBreakdown ForBattles(string player, string card, List<BattleReport> battles)
+    {
+        var aggregate = new CardBreakdown { Id = card };
+        foreach (var b in battles)
+        {
+            var partial = For(player, card, b.Hits, b.Entries, source => CardSource(b, player, source));
+            aggregate.Direct += partial.Direct;
+            aggregate.Own += partial.Own;
+            aggregate.Ally += partial.Ally;
+            aggregate.Unsplit += partial.Unsplit;
+            aggregate.UnownedBonus += partial.UnownedBonus;
+            foreach(var (key,value) in partial.Bonuses)
+                aggregate.Bonuses[key]=aggregate.Bonuses.GetValueOrDefault(key)+value;
+            aggregate.Triggered += partial.Triggered;
+            foreach(var (origin,amount) in partial.TriggeredSources)
+            {
+                var key=(origin.Owner,CardSource(b,origin.Owner,origin.Source));
+                aggregate.TriggeredSources[key]=aggregate.TriggeredSources.GetValueOrDefault(key)+amount;
+            }
+            foreach(var (key,amount) in partial.TriggerParts)
+                aggregate.TriggerParts[key]=aggregate.TriggerParts.GetValueOrDefault(key)+amount;
+            aggregate.IndirectOwned += partial.IndirectOwned;
+            aggregate.Doom += partial.Doom;
+            aggregate.Bonus += partial.Bonus;
+            aggregate.Assist += partial.Assist;
+            aggregate.Provided += partial.Provided;
+        }
+        return aggregate;
+    }
+
+    internal static CardBreakdown ForRelic(BattleReport battle,string owner,string id,IReadOnlyList<StatEntry> entries)=>
+        For(owner,id,battle.Hits,entries,source=>RelicProjection.Id(battle,owner,source)??source);
+
+    public static CardBreakdown For(string player, string id, IReadOnlyList<HitReport> hits,
+        IReadOnlyList<StatEntry> entries, Func<string, string>? sourceCard = null)
+    {
+        string Source(string key) => sourceCard?.Invoke(key) ?? key;
+        var sources = entries.Where(e => e.PlayerId == player && Source(e.Source) == id).ToList();
+        var triggers = entries.Where(e => e.Trigger == id &&
+            (e.TriggerPlayerId.Length == 0 ? e.PlayerId : e.TriggerPlayerId) == player &&
+            !(e.PlayerId == player && Source(e.Source) == id)).ToList();
+        decimal direct = sources.Where(e => e.Metric == "damage").Sum(e => e.Amount);
+        var row = new CardBreakdown
+        {
+            Id = id,
+            Direct = direct,
+            Bonus = sources.Where(e => e.Metric == "bonus").Sum(e => e.Amount),
+            Assist = sources.Where(e => e.Metric == "assist").Sum(e => e.Amount)
+        };
+        // A provider has its own contribution row. Subtract shares already
+        // included in damage dealt or triggered by that very same card.
+        var alreadyShown = hits.Where(h => h.PlayerId==player && Source(h.Source)==id ||
+            (h.TriggerPlayerId.Length>0?h.TriggerPlayerId:h.PlayerId)==player && h.Trigger==id)
+            .SelectMany(h=>h.Contributions).Where(c=>c.PlayerId==player && Source(c.Source)==id).Sum(c=>c.Amount);
+        row.Provided = Math.Max(0,row.Bonus-alreadyShown);
+        var separateParts = new Dictionary<string, decimal>();
+        foreach (var hit in hits.Where(h => h.PlayerId == player && Source(h.Source) == id &&
+            (h.Trigger.Length == 0 || h.Trigger == h.Source)))
+        {
+            decimal amount=hit.Blocked+hit.HpLoss;
+            decimal bonus=hit.Contributions.Sum(c=>c.Amount);
+            bool unsplit=hit.AttributionStatus is "unresolved" or "limit" ||
+                bonus>amount;
+            if (hit.Trigger.Length==0 && AutonomousEffect(hit.Source))
+                separateParts[hit.Source]=separateParts.GetValueOrDefault(hit.Source)+(unsplit?amount:bonus);
+            if (unsplit)
+            {
+                row.Unsplit+=amount;
+                continue;
+            }
+            foreach(var c in hit.Contributions.Where(c=>c.Amount!=0))
+            {
+                if(c.PlayerId.Length==0){row.UnownedBonus+=c.Amount;continue;}
+                var key=new BonusOrigin(c.PlayerId,c.EffectSource.Length==0?c.Source:c.EffectSource,c.Source);
+                row.Bonuses[key]=row.Bonuses.GetValueOrDefault(key)+c.Amount;
+                if(c.PlayerId==player)row.Own+=c.Amount;
+                else row.Ally+=c.Amount;
+            }
+        }
+        var payouts = StatusPayouts(hits).ToLookup(p => p.Origin);
+        row.AddTriggers(sources, payouts, includedInDirect:true, separateParts);
+        row.AddTriggers(triggers, payouts, includedInDirect:false);
+        foreach(var hit in hits)
+            if(hit.TriggerShares is {} shares)
+                foreach(var part in shares)
+                    if(part.PlayerId==player && Source(part.Source)==id)
+                    {
+                        row.Triggered+=part.Amount;
+                        row.AddTriggerPart(hit,part.Amount);
+                    }
+        return row;
+    }
+
+    private void AddTriggerPart(HitReport hit,decimal amount)
+    {
+        var key=(hit.PlayerId,hit.Source);
+        TriggeredSources[key]=TriggeredSources.GetValueOrDefault(key)+amount;
+        bool doom=EffectMetrics.IsDoom(hit.Source);
+        if(doom)Doom+=amount;
+        var part=new TriggerOrigin(hit.PlayerId,hit.Source,doom);
+        TriggerParts[part]=TriggerParts.GetValueOrDefault(part)+amount;
+    }
+
+    private readonly record struct EntryOrigin(string PlayerId, string Source, string Trigger, string TriggerOwner);
+    private readonly record struct StatusShare(EntryOrigin Origin, string Effect, decimal Amount);
+
+    private static IEnumerable<StatusShare> StatusPayouts(IReadOnlyList<HitReport> hits)
+    {
+        foreach (var hit in hits)
+        {
+            if (hit.DamageOwners.Count == 0) continue;
+            string effect = hit.Source;
+            if (effect is "DOOM" or "POWER.DOOM" or "POWER.DOOM_POWER") continue;
+            if (effect == "POISON") effect = "POWER.POISON_POWER";
+            foreach (var share in hit.DamageOwners)
+            {
+                var origin=EffectOrigin.FromHit(hit,share);
+                yield return new(new(share.PlayerId, share.Source, origin.Trigger,
+                    origin.TriggerPlayerId.Length>0?origin.TriggerPlayerId:share.PlayerId),
+                    effect, share.Amount);
+            }
+        }
+    }
+
+    internal static bool AutonomousEffect(string source) =>
+        source.StartsWith("POWER.", StringComparison.Ordinal) || source.StartsWith("ORB.", StringComparison.Ordinal) ||
+        source.StartsWith("RELIC.", StringComparison.Ordinal) || source.StartsWith("ENCHANTMENT.", StringComparison.Ordinal);
+
+    private void AddTriggers(List<StatEntry> entries, ILookup<EntryOrigin, StatusShare> payouts, bool includedInDirect,
+        Dictionary<string, decimal>? separateParts = null)
+    {
+        var groups = entries.Where(e => e.Metric is "damage" or "triggeredDamage" or "effectiveDoom")
+            .GroupBy(e => new EntryOrigin(e.PlayerId, e.Source, e.Trigger, e.TriggerPlayerId.Length > 0 ? e.TriggerPlayerId : e.PlayerId));
+        foreach (var group in groups)
+        {
+            // Realized Doom is also booked as triggered damage. Older reports can lack one of the two entries.
+            decimal doom = group.Where(e => e.Metric == "effectiveDoom").Sum(e => e.Amount);
+            var statusShares = payouts[group.Key];
+            decimal triggered = Math.Max(doom + statusShares.Sum(p => p.Amount),
+                group.Where(e => e.Metric == "triggeredDamage").Sum(e => e.Amount));
+            if (includedInDirect)
+            {
+                decimal damage=group.Where(e => e.Metric == "damage").Sum(e => e.Amount);
+                // Passive payouts have no outer card to record as a trigger. Their modifiers already have segments.
+                triggered = group.Key.Trigger.Length==0 && AutonomousEffect(group.Key.Source)
+                    ? damage - separateParts!.GetValueOrDefault(group.Key.Source)
+                    : Math.Min(triggered, damage);
+            }
+            if (triggered <= 0) continue;
+
+            var origin = (group.Key.PlayerId, group.Key.Source);
+            if (includedInDirect)
+                IndirectOwned += triggered;
+            else
+            {
+                Triggered += triggered;
+                TriggeredSources[origin] = TriggeredSources.GetValueOrDefault(origin) + triggered;
+            }
+            doom = Math.Clamp(doom, 0, triggered);
+            Doom += doom;
+            AddPart(true, doom);
+            decimal remaining = triggered - doom;
+            foreach (var share in statusShares)
+            {
+                decimal amount = Math.Clamp(share.Amount, 0, remaining);
+                AddPart(false, amount, share.Effect);
+                remaining -= amount;
+            }
+            AddPart(false, remaining);
+
+            void AddPart(bool isDoom, decimal amount, string effect = "")
+            {
+                if (amount == 0) return;
+                var key = new TriggerOrigin(origin.PlayerId, origin.Source, isDoom, effect);
+                TriggerParts[key] = TriggerParts.GetValueOrDefault(key) + amount;
+            }
+        }
+    }
+}

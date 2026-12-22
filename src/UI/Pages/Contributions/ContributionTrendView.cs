@@ -1,0 +1,251 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using CombatStatistics.Application.Reports;
+using CombatStatistics.Charts;
+using CombatStatistics.Core;
+using Godot;
+using static CombatStatistics.UI.CombatReportOverlay;
+using static CombatStatistics.UI.MetricPresentation;
+using static CombatStatistics.UI.ReportLabels;
+
+namespace CombatStatistics.UI;
+
+internal sealed partial class ContributionPage
+{
+    internal void ClearChartStates()=>chartStates.Clear();
+
+    private readonly Dictionary<string,ReportChart.State> chartStates=new();
+    internal ReportChart.State TrendState(string key,ChartKind? initial=null)
+    {
+        if(chartStates.TryGetValue(key,out var state))return state;
+        state=(overlay.preferences.RememberChartPreferences?overlay.preferences.Charts.GetValueOrDefault(key):null)??new(){Kind=initial is {} kind?(int)kind:-1};
+        state.Cumulative??=new();
+        state.KindsByAxis??=new();
+        chartStates[key]=state;
+        state.Changed=()=>
+        {
+            if(!overlay.preferences.RememberChartPreferences)return;
+            overlay.preferences.Charts[key]=state;
+            ModRuntime.SavePreferences(overlay.preferences);
+        };
+        return state;
+    }
+    internal ReportChart.Choice SourceMetricChoice(string metric,List<BattleReport> battles,UtilitySource source,Texture2D? sourceIcon)
+    {
+        if(metric==ContributionTrend.TotalDamage)
+            return new(metric,ModText.Get("chart.totalDamage"),UtilityMetricIcon("damage",battles,source.Owner));
+        var icon=UtilityMetricIcon(metric,battles,source.Owner,source.Id);
+        if(metric=="damage")return new(metric,ModText.Get("chart.directDamage"),icon);
+        if(metric==ContributionTrend.IndirectDamage)return new(metric,ModText.Get("damage.indirect"),icon);
+        string name=UtilityMetricName(metric,battles,source);
+        if(EffectMetrics.IsAppliedStacks(metric))
+            return new(metric,name,icon,MenuLabel:Display(battles,source.Owner,metric[(metric.IndexOf(':')+1)..]));
+        if(GeneratedOutcomes.OriginalMetric(metric) is not {} original)return new(metric,name,icon);
+        string group=GeneratedOutcomes.IsCreatedOutcome(metric)?"generatedEffects":
+            GeneratedOutcomes.IsTransformedOutcome(metric)?"transformedEffects":
+            GeneratedOutcomes.IsReplayOutcome(metric)?"replayEffects":"autoPlayEffects";
+        string label=original=="damage"?GameLabels.Damage:UtilityMetricName(original,battles,source);
+        return new(metric,name,icon,Group:new(group,ModText.Get("chart."+group),sourceIcon??
+            UtilityMetricIcon(group switch {"generatedEffects"=>"generated","transformedEffects"=>"cardTransformed",
+                "replayEffects"=>"cardReplay",_=>"cardAutoPlayed"},battles,source.Owner)),MenuLabel:label);
+    }
+
+    internal void DrawSourceTrend(VBoxContainer host,List<BattleReport> battles,ContributionSource source,
+        Page? category=null,SourceDetails.Selection? selection=null,ILookup<string,(RouteNavigation.RouteStop Stop,StatEntry Entry)>? roomEffects=null,
+        FollowTrend? follow=null,ISet<string>? delegated=null,Action<string>? showSeries=null,
+        Action<string,BattleReport?>? relicFocus=null)
+    {
+        var samples=follow?.Report.Samples()??ContributionTrend.ReadSource(battles,source.Source,source.Card,source.Effects);
+        if(category==Page.Block && follow==null && source.Block.HasTotal)
+            samples.AddRange(BlockContribution.Trend(source.Source,source.Effects));
+        (int Floor,int Room)? acquired=null;
+        bool InRange(int floor,int room)=>acquired is not {} start || (floor,room).CompareTo(start)>=0;
+        if(source.Source.Id.StartsWith("RELIC.",StringComparison.Ordinal))
+        {
+            acquired=RelicProjection.FirstCombatPosition(source.Source.Owner,source.Source.Id,overlay.History.viewedRoute??ModRuntime.Route,
+                (overlay.History.viewedArchive?.Battles??ModRuntime.History).Concat(battles),samples.Select(s=>s.Battle));
+            battles=battles.Where(b=>InRange(b.Floor,b.RouteRoomIndex??0)).ToList();
+        }
+        var metrics=follow?.Options.Select(o=>o.Key).ToList()??samples.Select(s=>s.Metric).Concat(source.Totals.Keys).Concat(roomEffects?.Select(g=>g.Key)??[])
+            .Where(m=>(category==null || MetricPage(m)==category) && delegated?.Contains(m)!=true)
+            .Distinct().OrderBy(m=>m=="relicFlashes").ToList();
+        if(follow==null && metrics.Contains(ContributionTrend.TotalDamage))
+        {
+            // Keep one choice if the only breakdown would repeat the whole curve.
+            var indirect=ContributionTrend.IndirectDamage;
+            bool direct=samples.Any(s=>s.Metric=="damage" && s.Amount>0);
+            bool separate=samples.Any(s=>s.Metric==indirect && s.Amount>0);
+            if(!direct || !separate)metrics.Remove("damage");
+            if(!direct)metrics.Remove(indirect);
+            if(!samples.Any(s=>s.Metric=="bonus"))metrics.Remove("bonus");
+            var parts=metrics.Where(m=>GeneratedOutcomes.OriginalMetric(m)=="damage" ||
+                m is "triggeredDamage" or OrbProjection.Damage).ToList();
+            if(parts.Count==1 && samples.Where(s=>s.Metric==parts[0]).Sum(s=>s.Amount)==
+                samples.Where(s=>s.Metric==indirect).Sum(s=>s.Amount))metrics.Remove(parts[0]);
+        }
+        if(category==Page.Block)
+            metrics=metrics.OrderBy(m=>(GeneratedOutcomes.OriginalMetric(m)??m) switch
+                {BlockContribution.Total=>0,"blockGained"=>1,"blockAbsorbed"=>2,_=>3}).ToList();
+        if(metrics.Count==0)return;
+        string key=source.Source+":"+category+":"+overlay.scope;
+        string filter=category==Page.Block && overlay.page==Page.Block?blockSort:
+            category==Page.Utility && overlay.page==Page.Utility?effectFilter:"";
+        if(filter=="blockGained" && !metrics.Contains(filter) && metrics.Contains("blockBonus"))filter="blockBonus";
+        if(filter=="blockAbsorbed" && !metrics.Contains(filter) && metrics.Contains("blockBonusAbsorbed"))filter="blockBonusAbsorbed";
+        bool filtered=filter.Length>0 && metrics.Contains(filter);
+        var state=follow?.State??TrendState(filtered?key+":"+filter:key);
+        if(filtered && state.Metric.Length==0)state.Metric=filter;
+        if(relicFocus!=null && state.Metric.Length==0 && metrics.Contains("bonus") &&
+            source.Totals.GetValueOrDefault("bonus")>0)state.Metric="bonus";
+        var sourceIcon=UtilityArt(battles,source.Source);
+        var options=follow?.Options??metrics.Select(m=>SourceMetricChoice(m,battles,source.Source,sourceIcon)).ToList();
+        // Keep battle identity in the key: two encounters on the same floor are distinct.
+        var dimensions=new List<ReportChart.Choice>();
+        if(overlay.Route.AggregateRange || battles.Count>1 || (roomEffects!=null || follow!=null) && battles.Count>0)dimensions.Add(new("rooms",ModText.Get("chart.rooms"),ReportIcons.Metric("rooms")));
+        foreach(var battle in battles)
+            dimensions.Add(new(battle.Id,battles.Count==1?ModText.Get("chart.rounds"):BattleLabel(battle),
+                ReportIcons.Metric("rounds"),IsRoundAxis:true));
+        if(!overlay.Route.AggregateRange && battles.Count==1 && dimensions[0].Key=="rooms")
+        {
+            var rooms=dimensions[0];
+            dimensions.RemoveAt(0);
+            dimensions.Add(rooms);
+        }
+        ReportChart.Choice floorAxis=new("floors",ModText.Get("chart.floors"),UiTexture(OverviewPage.FloorIcon));
+        ReportChart.Choice[] justFloors=[floorAxis];
+        var allAxes=justFloors.Concat(dimensions).ToList();
+        var roomAxes=dimensions.Where(d=>d.Key=="rooms").ToList();
+        IReadOnlyList<ReportChart.Choice> Axes(ReportChart.Choice metric)
+        {
+            if(roomEffects?.Contains(metric.Key)==true)
+                return samples.Any(s=>s.Metric==metric.Key)?allAxes:justFloors;
+            if(roomAxes.Count>0 && !samples.Any(s=>s.Metric==metric.Key && s.Round>0))
+                return roomAxes;
+            return dimensions;
+        }
+        var targets=new Dictionary<string,(BattleReport Battle,int? Round)>();
+        string shown="",axis="";
+        ChartData Query(string metric,string dimension)
+        {
+            shown=metric;axis=dimension;
+            targets.Clear();
+            if(dimension=="floors" && roomEffects!=null)
+            {
+                var entries=roomEffects[metric].ToLookup(e=>e.Stop.Node.Floor);
+                var combat=samples.Where(s=>s.Metric==metric).ToLookup(s=>s.Battle.Floor);
+                return new(entries.Select(g=>g.Key).Union(combat.Select(g=>g.Key)).Order()
+                    .Select(f=>new ChartPoint(f.ToString(),RouteNavigation.FloorText(f),entries[f].Sum(e=>e.Entry.Amount)+combat[f].Sum(s=>s.Amount),
+                        string.Join("  ",entries[f].Select(e=>RouteNavigation.RoomTitle(e.Stop)).Distinct()))).ToList());
+            }
+            string? doom=ContributionTrend.DoomSeries(metric,samples.Select(s=>s.Metric));
+            bool paired=doom!=null;
+            var series=follow?.Report.Metrics.Single(s=>s.Key==metric);
+            bool rate=overlay.UseChartTurnRates(dimension,series?.Metric=="gain"?"damage":series?.Metric??metric);
+            var points=new List<ChartPoint>();
+            string note="";
+            foreach(var battle in battles.Where(b=>dimension=="rooms" || b.Id==dimension))
+            {
+                var rows=samples.Where(s=>s.Battle==battle && s.Metric==metric).ToList();
+                var layers=samples.Where(s=>s.Battle==battle && s.Metric==doom).ToList();
+                bool unknown=rows.Any(s=>s.Round is null or <=0);
+                if(dimension=="rooms")
+                {
+                    targets[battle.Id]=(battle,null);
+                    var turns=rate?overlay.ChartTurns(battle,source.Source.Owner,source.Card?.Row):null;
+                    bool recorded=battle.Rounds is {Count:>0} && (paired || rate && turns>0 && !battle.JoinedMidCombat);
+                    decimal? amount=rows.Count>0?rows.Sum(s=>s.Amount):series==null && recorded?0:null;
+                    points.Add(new(battle.Id,GameLabels.Floor(battle.Floor),amount,BattleLabel(battle),
+                        paired?layers.Sum(s=>s.Amount):null,turns));
+                    continue;
+                }
+                bool stacks=EffectMetrics.IsAppliedStacks(metric);
+                if(stacks || paired)note=UnknownStackNote(paired?EffectMetrics.DoomStacks:metric,paired?layers:rows);
+                if(unknown && !stacks)
+                {
+                    string omitted=ModText.Get("chart.unknownAmount",options.First(m=>m.Key==metric).Name,
+                        N(rows.Where(s=>s.Round is null or <=0).Sum(s=>s.Amount)));
+                    note=note.Length==0?omitted:omitted+"\n"+note;
+                }
+                var rounds=(battle.Rounds?.Select(r=>r.Number)??[]).Concat(battle.Plays.Where(p=>p.Round>0).Select(p=>p.Round!.Value))
+                    .Concat(layers.Where(s=>s.Round>0).Select(s=>s.Round!.Value)).Concat(rows.Where(s=>s.Round>0).Select(s=>s.Round!.Value)).Where(r=>r>0).Distinct().Order().ToList();
+                foreach(int round in rounds)
+                {
+                    string pointKey=battle.Id+":"+round;
+                    targets[pointKey]=(battle,round);
+                    bool recorded=battle.Rounds?.Any(r=>r.Number==round && !r.Partial)==true;
+                    decimal? value=ContributionTrend.RoundAmount(rows,round,recorded && series==null);
+                    points.Add(new(pointKey,round.ToString(),value,GameLabels.Turn(round)+"  "+BattleLabel(battle),
+                        paired?ContributionTrend.RoundAmount(layers,round,recorded):null));
+                }
+            }
+            if(rate && overlay.rateRangeIncomplete)
+            {
+                var missing=overlay.Overview.MissingTrendRooms().Where(stop=>InRange(stop.Node.Floor,stop.Node.Rooms.IndexOf(stop.Room)))
+                    .Select(stop=>(Floor:stop.Node.Floor,
+                    Point:new ChartPoint(stop.Id,RouteNavigation.FloorText(stop.Node.Floor),null,RouteNavigation.RoomTitle(stop))));
+                points=points.Zip(battles,(point,battle)=>(Floor:battle.Floor,Point:point))
+                    .Concat(missing).OrderBy(row=>row.Floor).Select(row=>row.Point).ToList();
+            }
+            return new(points,doom!=null?UtilityMetricName(doom,battles,source.Source):null,note,rate);
+        }
+        void AxisChanged(){selection?.Reset();overlay.refreshRequested=true;}
+        ChartPanel? relicChart=null;
+        void ShowRelic()
+        {
+            if(relicFocus==null || relicChart==null)return;
+            var selected=overlay.Relic.TrendBattle(key,axis,battles,targets);
+            relicChart.Canvas.SelectedKey=axis=="rooms"?selected?.Id:null;
+            relicChart.Canvas.QueueRedraw();
+            relicFocus(shown,selected);
+        }
+        var chart=ReportChart.Create(options,dimensions.Count>0?dimensions:justFloors,Query,N,state,
+            roomEffects==null && follow==null?null:Axes,turnRates:overlay.preferences.ShowTurnRates,axesChanged:relicFocus!=null?ShowRelic:follow?.Changed ?? (showSeries==null?null:AxisChanged));
+        host.AddChild(chart);
+        if(follow!=null)
+        {
+            chart.Name="FollowUpTrend";
+            chart.Canvas.SelectedKey=follow.Selected;
+            chart.Canvas.PointSelected+=point=>
+            {
+                if(targets.TryGetValue(point.Key,out var target))follow.Select(target.Battle,target.Round);
+            };
+            return;
+        }
+        if(relicFocus!=null)
+        {
+            relicChart=chart;
+            chart.Name="RelicTrend";
+            chart.Canvas.PointSelected+=point=>
+            {
+                if(axis!="rooms" || !targets.ContainsKey(point.Key))return;
+                overlay.Relic.ToggleTrendBattle(key,point.Key);
+                ShowRelic();
+            };
+            ShowRelic();
+            return;
+        }
+        if(selection==null || category==null)return;
+        showSeries?.Invoke(shown);
+        chart.Canvas.PointSelected+=point=>
+        {
+            if(!targets.TryGetValue(point.Key,out var target))return;
+            playDetailFolds[PlayDetailKey(source,category.Value)]=true;
+            if(showSeries!=null && selection.Battle==target.Battle && selection.Round==target.Round)
+            {
+                AxisChanged();
+                return;
+            }
+            selection.Battle=target.Battle;selection.Round=target.Round;selection.AllRounds=target.Round==null;selection.Play=null;
+            selection.Requested=true;
+            overlay.refreshRequested=true;
+        };
+        chart.Canvas.SelectedKey=selection.Battle==null?null:state.Dimension=="rooms"?selection.Battle.Id:
+            selection.AllRounds?null:selection.Battle.Id+":"+selection.Round;
+    }
+    internal static string UnknownStackNote(string metric,IEnumerable<ContributionTrend.Sample> samples)
+    {
+        decimal unknown=samples.Where(s=>s.Round is null or <=0).Sum(s=>s.Amount);
+        return unknown>0?ModText.Get("chart.unknownStacks",N(unknown),EffectNameForChart(metric)):"";
+    }
+}

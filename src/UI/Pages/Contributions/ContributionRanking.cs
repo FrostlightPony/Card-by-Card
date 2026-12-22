@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using CombatStatistics.Application.Reports;
+using CombatStatistics.Core;
+using Godot;
+using static CombatStatistics.UI.CombatReportOverlay;
+using static CombatStatistics.UI.MetricPresentation;
+using static CombatStatistics.UI.ReportLabels;
+
+namespace CombatStatistics.UI;
+
+internal sealed partial class ContributionPage
+{
+    private static string BlockMetricName(string metric)=>metric switch
+    {
+        "blockAbsorbed"=>ModText.Get("compare.effective"),
+        "summon"=>GameLabels.SummonAmount,
+        _=>MetricName(metric)
+    };
+
+    private string RankingKey(Page mode)=>mode switch
+    {
+        Page.Damage=>damageSortMode=="bonus"?"bonus":"damage",
+        Page.Block=>blockSort,
+        Page.Utility=>effectFilter,
+        _=>combinedSort
+    };
+
+    // A family uses the same title, summary, emphasis and spacing as a single source.
+    // Only a single source can link a badge directly to a detail page.
+    private ReportSelectionRow RankingRow(VBoxContainer host,List<BattleReport> battles,ContributionSource row,
+        Page mode,bool selected,bool rate,int? turns,Action? select=null,
+        List<ContributionSource>? family=null,string? familyTitle=null,string? partTitle=null)
+    {
+        var source=row.Source;
+        var face=row.Card?.Row;
+        bool ambiguous=family==null && face?.FamilyOnly==true;
+        string title=ambiguous?ModText.Get("origin.unassigned"):partTitle??familyTitle??SourceCaption(battles,row,withBadges:true);
+        string sourceHint=IsCapabilitySource(source.Id)?"\n"+source.Id:"";
+        bool highlighted=selected && (mode is Page.Contributions or Page.Damage || !overlay.DeckLinks.IsDeckUtility(source) || overlay.DeckLinks.deckSourceManualPick);
+        if(partTitle==null && selected && row.Card is {} current && SelectedPart(current,source.Owner)!=current)highlighted=false;
+        if(family==null)select??=()=>SelectContributionSource(row);
+        var entry=new ReportSelectionRow(title,false,highlighted,select,style:ReportNavigation.StyleRankingRow);
+        var pick=entry.Action;
+        if(partTitle!=null)entry.SetSelected(selected);
+        else if(family==null)
+        {
+            if(selected && overlay.DeckLinks.revealDeckSource || contributionTarget==source)overlay.DeckLinks.deckSourceButton=pick;
+            entry.SetSelected(highlighted);
+            pick.SetMeta(mode==Page.Damage?"damage_source":"utility_source",source.Id);
+            pick.SetMeta("player_id",source.Owner);
+            if(IsRelicContribution(battles,source))pick.SetMeta("relic_id",source.Id);
+            if(mode==Page.Damage)
+            {
+                pick.SetMeta("metric_damage",(double)row.Dealt);
+                pick.SetMeta("metric_bonus",(double)row.Provided);
+            }
+            if(mode==Page.Block && row.Block.HasTotal)pick.SetMeta("metric_totalBlock",(double)row.Block.Equivalent);
+            if(mode is Page.Block or Page.Utility)
+                foreach(var (metric,amount) in row.Totals.Where(m=>m.Value!=0 && MetricPage(m.Key)==mode))
+                    pick.SetMeta("metric_"+MetricNodeKey(metric),(double)amount);
+        }
+        host.AddChild(entry.Root);
+        var line=entry.Content;
+        var art=face==null?UtilityArt(battles,source):RecordedCardArt(face,source.Id);
+        if(family!=null && face?.ExternalModel==true)
+        {
+            var faces=family.Select(r=>r.Card!.Row).ToList();
+            if(ConflictingUtilityFaces(faces) && !CardIdentity.SharedPortrait(faces))art=null;
+        }
+        var stacked=overlay.ReportWidth is >=765 and <1150;
+        var summary=new HBoxContainer {Name=mode==Page.Contributions?"ContributionSummary":"UtilityBadges",
+            MouseFilter=Control.MouseFilterEnum.Ignore,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio=mode==Page.Contributions?2.2f:1.55f};
+        var caption=new HFlowContainer {Name="UtilitySummary",Alignment=stacked?FlowContainer.AlignmentMode.Begin:FlowContainer.AlignmentMode.End,
+            SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,MouseFilter=Control.MouseFilterEnum.Ignore};
+        summary.AddChild(caption);
+        var badge=!ambiguous && partTitle==null && mode==Page.Contributions && family==null?overlay.Accolades.SourceBadge(row,select!):null;
+        if(family==null && face!=null && CardPerformance.Peer(face,source.Owner) is {Length:>0} giver &&
+            battles.SelectMany(b=>b.Players).FirstOrDefault(p=>p.Id==giver) is {} teammate &&
+            overlay.CharacterPortrait(teammate.CharacterId) is {} portrait)
+        {
+            var identity=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+            identity.AddChild(RoomPage.RoomImage("SourcePlayer",portrait,new(24,24)));
+            if(badge!=null)identity.AddChild(badge);
+            badge=identity;
+        }
+        if(family==null)badge=CardDetails.FaceBadges(face,battles,source.Owner,badge);
+        var icon=ambiguous?ReportIcons.Metric("unknownCopy"):art;
+        var name=entry.AddTitle(title,icon,iconSize:new Vector2(56,42),badge:badge,belowTitle:stacked?summary:null);
+        if(!stacked)line.AddChild(summary);
+        if(ambiguous)name.AddThemeColorOverride("font_color",ReportPalette.Muted);
+        else if(face?.Origin=="generated")name.AddThemeColorOverride("font_color",ReportPalette.InProgress);
+        summary.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
+        summary.AddThemeConstantOverride("separation",stacked?6:12);
+        caption.AddThemeConstantOverride("h_separation",stacked?5:8);
+
+        string key=RankingKey(mode);
+        string metricKey=RankedMetric(key);
+        bool average=IsAverage(key);
+        var (value,overlap,rawTotal,denominator)=RankedResult(family??[row],key);
+        var secondary=new List<(string Kind,string Name,string Value)>();
+        if(partTitle!=null)
+        {
+            secondary.Add(("plays",ModText.Get("sort.plays"),N(face!.Plays)));
+            if(mode==Page.Contributions)secondary.AddRange(ContributionBadges(battles,row,Page.Damage,rate,turns));
+        }
+        else if(family!=null)
+        {
+            int plays=family.Sum(r=>r.Card!.Row.Plays);
+            if(plays>0)secondary.Add(("plays",ModText.Get("sort.plays"),N(plays)));
+        }
+        else if(mode==Page.Contributions)
+        {
+            if(face?.Origin=="deck" && row.Card!.PermanentDetails(source.Owner).Parts.Count>0)
+                secondary.Add(("plays",ModText.Get("sort.plays"),N(face.Plays)));
+            foreach(var category in new[]{Page.Damage,Page.Block,Page.Utility})
+                secondary.AddRange(ContributionBadges(battles,row,category,rate,turns));
+        }
+        else if(mode!=Page.Utility)secondary.AddRange(ContributionBadges(battles,row,mode,rate,turns));
+
+        if(!average)secondary.RemoveAll(m=>m.Kind==metricKey);
+        // A single positive component would repeat the same figure beside the total.
+        if(family==null && row.Block.SingleGain)
+        {
+            if(metricKey==BlockContribution.Total)
+                secondary.RemoveAll(m=>m.Kind is "blockGained" or "summon" or "damagePrevented");
+            else secondary.RemoveAll(m=>m.Kind==BlockContribution.Total);
+        }
+        foreach(var metric in secondary.DistinctBy(m=>m.Kind).Take(2))
+            Add(caption,metric,false);
+        if(key is not ("" or "name") && (value!=0 || average || metricKey==BlockContribution.Total && (family??[row]).Any(r=>r.Block.HasTotal)))
+        {
+            var rank=new HBoxContainer {Name="ContributionRankValue",
+                MouseFilter=Control.MouseFilterEnum.Ignore,SizeFlagsVertical=Control.SizeFlags.ShrinkBegin};
+            summary.AddChild(rank);
+            string label=average?ModText.Get("origin."+key):key switch
+            {
+                "damage"=>ModText.Get("chart.totalDamage"),
+                "blockGained" or "blockAbsorbed" or "summon"=>BlockMetricName(key),
+                "plays"=>ModText.Get("sort.plays"),
+                _=>UtilityMetricName(key,battles,source)
+            };
+            string amount=value==null?"—":average?N(value.Value):
+                FormatContributionAmount(metricKey,value.Value,rate && metricKey!="plays",turns);
+            Add(rank,(metricKey,label,amount),true);
+        }
+        summary.Visible=caption.GetChildCount()>0 || summary.GetChildCount()>1;
+        string hint=title+sourceHint;
+        if(rate && family==null)hint+="\n"+RateHint(turns);
+        if(overlap>0)hint+="\n"+ModText.Get("orbs.sharedHit");
+        ReportHints.Set(pick,family!=null?hint:SourceHint(battles,row,GeneratedContributionHint(hint,face)));
+        if(row.SharedSources is not {Count:>0})
+            ReportInspection.BindSourceInspection(pick,source.Id,face,entry.Root,art,
+                versions:family?.Select(item=>item.Card!.Row));
+        return entry;
+
+        void Add(Container parent,(string Kind,string Name,string Value) metric,bool emphasized)
+        {
+            void Open()
+            {
+                var destination=metric.Kind=="plays"?Page.Contributions:MetricPage(metric.Kind);
+                if(row.Card is {} card)overlay.DeckLinks.FocusContributionCard(card,destination);
+                else OpenContributionSource(source,destination);
+                if(destination==Page.Utility)effectFilter=metric.Kind;
+                if(destination==Page.Block && BlockSortKeys.Contains(metric.Kind))blockSort=metric.Kind;
+            }
+            decimal? total=emphasized?value:metric.Kind switch
+            {
+                "effectiveDoom"=>row.Damage?.Doom,
+                "extraTriggers"=>row.Card?.ExtraTriggerCount,
+                "allyTriggerDamage"=>row.Card?.AllyTriggerDamage,
+                _=>ContributionAmount(row,metric.Kind)
+            };
+            string? basis=rate && !average && metric.Kind!="plays" && total is {} raw
+                ?RateBasis(metric.Name.Split('\n')[0],metric.Kind,raw,turns,team:row.Card==null,
+                    generated:family?.Any(r=>r.Card?.Row.Origin=="generated")??face?.Origin=="generated"):null;
+            if(emphasized && average && denominator is >0)
+                basis=AverageHint(key,rawTotal,denominator.Value)+"\n"+
+                    ModText.Get(key.StartsWith("each",StringComparison.Ordinal)?"origin.plays":"origin.copyTurns",denominator.Value);
+            if(metric.Kind==BlockContribution.Total && basis!=null && turns is >0 &&
+                BlockHint(family??[row],false,null) is {Length:>0} parts)
+                basis+="\n"+parts;
+            if(overlap>0 && emphasized)
+                basis=(basis==null?"":basis+"\n")+ModText.Get("orbs.sharedHit");
+            CardDetails.AddMetricBadges(parent,[metric],battles,source.Owner,source.Id,
+                open:partTitle!=null?select:mode==Page.Contributions && family==null?Open:null,emphasized:emphasized,
+                explanation:metric.Kind==BlockContribution.Total?BlockHint(family??[row],rate,turns):null,
+                configureHint:basis==null?null:target=>ReportHints.Set(target,basis));
+        }
+    }
+}

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\Slay the Spire 2</GameDir>
+    <GameLib>$(GameDir)\data_sts2_windows_x86_64</GameLib>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+    <EmbeddedResource Include="assets/localization/*.json" LogicalName="CombatStatistics.Localization.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets/input-prompts/*.svg" LogicalName="CombatStatistics.InputPrompts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets/metric-icons/color/*.svg" LogicalName="CombatStatistics.Metrics.color.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets/metric-icons/line/*.svg" LogicalName="CombatStatistics.Metrics.line.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets/metric-icons/flat/*.svg" LogicalName="CombatStatistics.Metrics.flat.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets/input-prompts/License.txt" LogicalName="CombatStatistics.InputPrompts.License.txt" />
+    <EmbeddedResource Include="assets/fonts/SourceHanSansCN-Regular.otf" LogicalName="CombatStatistics.Fonts.SourceHanSansCN-Regular.otf" />
+    <EmbeddedResource Include="assets/fonts/SourceHanSansTW-Regular.otf" LogicalName="CombatStatistics.Fonts.SourceHanSansTW-Regular.otf" />
+    <EmbeddedResource Include="assets/fonts/Courgette-Regular.ttf" LogicalName="CombatStatistics.Fonts.Courgette-Regular.ttf" />
+    <None Update="assets/fonts/OFL.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="OFL.txt" />
+    <None Update="assets/fonts/Courgette-OFL.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="Courgette-OFL.txt" />
+    <Reference Include="sts2" HintPath="$(GameLib)/sts2.dll" Private="false" />
+    <Reference Include="GodotSharp" HintPath="$(GameLib)/GodotSharp.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(GameLib)/0Harmony.dll" Private="false" />
+  </ItemGroup>
+</Project>
