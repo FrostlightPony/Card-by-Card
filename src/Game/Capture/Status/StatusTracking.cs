@@ -20,7 +20,13 @@ namespace CombatStatistics.Game;
 
 internal static partial class StatusTracking
 {
-    internal static void ClearLosses()=>Losses.Clear();
+    private static readonly Dictionary<PowerModel,string> InstanceKeys = new(ReferenceEqualityComparer.Instance);
+
+    internal static void ClearBattle()
+    {
+        Losses.Clear();
+        InstanceKeys.Clear();
+    }
 
     internal sealed record Application(PowerModel Power, AbstractModel? Source, Creature? Applier, CardModel? Trigger,
         bool InferredCard,
@@ -42,8 +48,19 @@ internal static partial class StatusTracking
     }
     private static readonly List<Loss> Losses = new();
     internal static string ActorId(Creature creature) => creature.Side == CombatSide.Enemy ? EnemyId(creature) : "ally-" + creature.CombatId;
-    internal static string StatusKey(PowerModel power) => power.InstanceType is PowerInstanceType.Instanced or PowerInstanceType.InstancedPerApplier && power.Applier?.CombatId != null
-        ? SourceId(power) + "@" + ActorId(power.Applier) : SourceId(power);
+    // Match PowerCmd's stacking rules. Only the balance key needs an instance
+    // suffix. The effect ID on hits, benefits and source definitions stays native.
+    internal static string StatusKey(PowerModel power)
+    {
+        if (power.InstanceType == PowerInstanceType.Instanced)
+        {
+            if (!InstanceKeys.TryGetValue(power, out var key))
+                InstanceKeys.Add(power, key = FormattableString.Invariant($"{SourceId(power)}#{InstanceKeys.Count + 1}"));
+            return key;
+        }
+        return power.InstanceType == PowerInstanceType.InstancedPerApplier && power.Applier?.CombatId != null
+            ? SourceId(power) + "@" + ActorId(power.Applier) : SourceId(power);
+    }
 
     internal static IReadOnlyList<Contribution> StatusStacks(PowerModel power)
     {
@@ -132,7 +149,13 @@ internal static partial class StatusTracking
             ReferenceEquals(context.Applier,target);
         var source = selfApplied ? null : context==null ? Frame?.Model : context.Source;
         var player = source is CardModel or PotionModel ? Owner(source) : PlayerOf(context?.Applier) ?? Owner(source);
-        var trigger = selfApplied ? null : context==null ? Trigger() : context.Trigger;
+        string targetId=ActorId(target), status=StatusKey(power);
+        // A power may grow by calling SetAmount directly. Read the balance before
+        // the increase, otherwise the new amount would already look unowned.
+        var growth = delta>0 && power.Amount>delta && ReferenceEquals(source,power) &&
+            (context?.Applier==null || ReferenceEquals(context.Applier,target) || ReferenceEquals(context.Applier,power.Applier))
+            ? EffectSourceTracker.Snapshot(Current!,targetId,status,power.Amount-delta) : null;
+        var trigger = selfApplied || growth!=null ? null : context==null ? Trigger() : context.Trigger;
         string id = SourceId(power);
         string sourceId = player != null && source != null ? Register(player, source) : source != null ? SourceId(source) : id;
         if (power is StrengthPower && target.Side == CombatSide.Enemy)
@@ -150,7 +173,7 @@ internal static partial class StatusTracking
         string triggerOwner = trigger == null ? "" : PlayerId(trigger.Owner);
         string triggerPlay = PlayId(trigger);
         string sourcePlay = SourcePlay(source);
-        var inherited=delta>0?context?.Origins:null;
+        var inherited=delta>0?growth??context?.Origins:null;
         var reaction=EnemyReactions.ReactionFrom(source);
         EnemyReactions.TrackReactionStacks(power,delta,context,source);
         if(power is VulnerablePower && target.Player!=null && delta>0 && reaction!=null &&
@@ -201,9 +224,8 @@ internal static partial class StatusTracking
                 var origins=source is RelicModel?definition.OriginRelicIds:definition.OriginCardIds;
                 if (!origins.Contains(sourceId)) origins.Add(sourceId);
             }
-            else definition.HasOtherPowerOrigin=true;
+            else if(growth==null || growth.Any(p=>p.PlayerId.Length==0))definition.HasOtherPowerOrigin=true;
         }
-        string targetId=ActorId(target), status=StatusKey(power);
         if(inherited is {Count:>0})
         {
             foreach(var origin in BattleLedger.Allocate(inherited,delta))

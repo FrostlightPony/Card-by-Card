@@ -414,6 +414,10 @@ internal sealed partial class ContributionPage
             shares!=null?p=>shares.Contains(p):focus!=null?p=>StatusPayoutView.Matches(battle,hit,p,overlay.selectedPlayer!,card,focus):null);
         if (view == null) return false;
         bool doom=EffectMetrics.IsDoom(hit.Source);
+        // A whole hit from one provider needs the ordinary damage and HP rows.
+        // There is no stack ratio to explain for an independent effect.
+        if (!doom && hit.TotalStatusStacks==null && hit.TriggerShares==null &&
+            hit.DamageOwners.Count==1 && view.SelectedDamage==view.TotalDamage) return false;
         string eventName = doom ? GameLabels.DoomExecution : Display(battles,hit.PlayerId,hit.Source);
         string raw = doom ? N(hit.HpLoss) + ModText.Get("damage.hpAtExecution") :
             hit.Raw.HasValue ? N(hit.Raw.Value) : "—";

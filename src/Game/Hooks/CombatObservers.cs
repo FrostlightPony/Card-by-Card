@@ -79,7 +79,7 @@ public static partial class GameCapture
         }
         Active.Value = null;
         nextPlay = 0;
-        StatusTracking.ClearLosses();
+        StatusTracking.ClearBattle();
         LatestPlay.Clear();
         PotionCapture.ClearBattle();
         CardInstances.Clear();
