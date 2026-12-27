@@ -44,16 +44,20 @@ internal sealed partial class HudRankings
 
     private void DrawPlayerRanks(HudWindow id,MetricPane pane,BattleReport battle,bool force,int scope)
     {
-        if(force || battle.Players.Any(p=>!assistSeats.ContainsKey(p.Id)))
-            IndexPlayerSeats(assistSeats,ModRuntime.History,battle);
-        Color ColorOf(string player)=>ReportPalette.Player(assistSeats[player]);
         var options=overlay.preferences.Hud.Panes[id];
         var metric=options.Metric;
-        var results=HudRanking.Players(battle,metric,scope,overlay.Overview.LivePlayerScores(battle));
+        bool run=scope==HudRanking.RunScope;
+        var scores=overlay.Overview.LivePlayerScores(battle);
+        var results=run?runRanking.Players(ModRuntime.History,ModRuntime.Current,metric,overlay.reports,scores):
+            HudRanking.Players(battle,metric,scope,scores);
+        var players=run?results.Select(r=>r.Player).ToList():battle.Players;
+        if(force || players.Any(p=>!assistSeats.ContainsKey(p.Id)))
+            IndexPlayerSeats(assistSeats,ModRuntime.History,battle);
+        Color ColorOf(string player)=>ReportPalette.Player(assistSeats[player]);
         var peak=Math.Max(1,results.Max(r=>r.Amount)??0);
-        bool rate=overlay.preferences.ShowTurnRates && metric==HudMetric.Damage;
+        bool rate=!run && overlay.preferences.ShowTurnRates && metric==HudMetric.Damage;
         int? turns=rate?scope==0?overlay.reports.TeamTurns([battle]):1:null;
-        foreach(var key in pane.Players.Keys.Where(key=>!battle.Players.Any(p=>p.Id==key)).ToArray())
+        foreach(var key in pane.Players.Keys.Where(key=>!players.Any(p=>p.Id==key)).ToArray())
         {
             var row=pane.Players[key].Root;
             pane.Body.RemoveChild(row);row.QueueFree();pane.Players.Remove(key);
@@ -62,14 +66,12 @@ internal sealed partial class HudRankings
         foreach(var result in results)
         {
             var p=result.Player;
-            string name=MemberName(battle.Players,p);
-            if(battle.Players.Count(other=>other.CharacterId==p.CharacterId)>1 && !name.StartsWith('#'))
-                name="#"+(battle.Players.IndexOf(p)+1)+" "+name;
+            string name=MemberName(players,p,assistSeats[p.Id]);
             if(!pane.Players.TryGetValue(p.Id,out var row))
             {
                 string rowName=id switch
                 {
-                    HudWindow.Damage=>"DamagePlayer_"+battle.Players.IndexOf(p),
+                    HudWindow.Damage=>"DamagePlayer_"+players.IndexOf(p),
                     HudWindow.Assists=>"AssistPlayer_"+p.Id,_=>"MetricPlayer_"+p.Id
                 };
                 var root=new VBoxContainer {Name=rowName,MouseFilter=Control.MouseFilterEnum.Ignore};
@@ -80,7 +82,8 @@ internal sealed partial class HudRankings
                 root.AddChild(title);
                 var color=new ColorRect {Name="PlayerColor",CustomMinimumSize=new(4,17),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter};
                 title.AddChild(color);
-                Button open=RankButton(id,()=>OpenMiniPlayer(pane.Battle,p.Id));
+                Button open=RankButton(id,()=>OpenMiniPlayer(pane.Battle,p.Id,
+                    overlay.preferences.Hud.Panes[id].Round==HudRanking.RunScope));
                 open.Name="OpenPlayerOverview";
                 title.AddChild(open);
                 var amount=ReportMetricBadge.Add(title,id is HudWindow.Block or HudWindow.Draw?"MetricValue":"Amount",null,"",18);
@@ -119,10 +122,10 @@ internal sealed partial class HudRankings
             var parts=new List<SegmentedBar.Segment>();
             decimal rest=(result.Amount??0)-result.Shares.Values.Sum();
             if(rest>0)parts.Add(new(ColorOf(p.Id),rest,Hint:name+"  "+N(rest)));
-            foreach(var other in battle.Players)
+            foreach(var other in players)
             {
                 if(!result.Shares.TryGetValue(other.Id,out var share))continue;
-                string peer=MemberName(battle.Players,other);
+                string peer=MemberName(players,other,assistSeats[other.Id]);
                 string direction=metric.TeamOnly()?name+" → "+peer:peer+" → "+name;
                 string line=direction+"  "+N(share);
                 if(metric!=HudMetric.Protection)hint.Add(line);

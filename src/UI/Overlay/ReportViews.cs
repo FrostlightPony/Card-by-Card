@@ -1,4 +1,5 @@
 using CombatStatistics.Application.Reports;
+using CombatStatistics.Game;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -254,7 +255,7 @@ public sealed partial class CombatReportOverlay
 
     internal Button Section(Container parent, string key, string name, Action<VBoxContainer> draw, bool defaultOpen = true,
         Dictionary<string,bool>? viewState=null, Control? headerRight=null,Texture2D? headerIcon=null,Button? headerAction=null,bool leadingToggle=false,
-        bool local=false)
+        bool local=false,Color? headerTint=null)
     {
         var sections=viewState??preferences.Sections;
         var opened = sections.GetValueOrDefault(key,defaultOpen);
@@ -266,7 +267,7 @@ public sealed partial class CombatReportOverlay
             if(!local || body==null){refreshRequested=true;return;}
             if(expanded)draw(body);
             else HudRankings.ClearHudRows(body);
-        },headerRight,headerIcon,keepContent:local,headerAction:headerAction,leadingToggle:leadingToggle);
+        },headerRight,headerIcon,keepContent:local,headerAction:headerAction,leadingToggle:leadingToggle,headerTint:headerTint);
         body=foldout.Content;
         if(opened && body!=null)draw(body);
         return foldout.Toggle;
@@ -359,7 +360,7 @@ public sealed partial class CombatReportOverlay
         var current = History.viewedArchive==null?ModRuntime.Current:null;
         var battles = viewedBattles.ToList();
         if (current != null && !battles.Any(b => b.Id == current.Id)) battles.Add(current);
-        var stop=Route.UpdateRouteStrip(History.viewedRoute ?? ModRuntime.Route,battles);
+        var stop=Route.UpdateRouteStrip(History.viewedRoute ?? CardCapture.LiveReportRoute(),battles);
         if(scope==Scope.Act && Route.shownFilterAct<=0)scope=Scope.Floor;
         if(page==Page.Accolades && !Accolades.AwardsEnabled)page=Page.Overview;
         if(page is Page.Acts or Page.Overview or Page.TeamSupport)IndexPlayerSeats(reportSeats,battles);
@@ -407,9 +408,9 @@ public sealed partial class CombatReportOverlay
                 .Concat(visited.Room.Shop?.Visitors.Select(v=>v.PlayerId)??Enumerable.Empty<string>()).Distinct();
             foreach(string id in visitorIds)
                 if(id.Length>0 && players.All(p=>p.Id!=id))
-                    players.Add(battles.SelectMany(b=>b.Players).LastOrDefault(p=>p.Id==id)??(visited.Room.EntryDecks?.GetValueOrDefault(id) is {} visitor?
-                        new PlayerReport {Id=id,Name=visitor.Name,CharacterId=visitor.CharacterId,UsesCharacterName=visitor.UsesCharacterName}:
-                        new PlayerReport {Id=id,Name=ModText.Get("overview.player")+id}));
+                    players.Add(battles.SelectMany(b=>b.Players).LastOrDefault(p=>p.Id==id)??
+                        visited.Room.EntryDecks?.GetValueOrDefault(id)?.ToPlayer(id)??
+                        new PlayerReport {Id=id,Name=ModText.Get("overview.player")+id});
         }
         if(players.Count>0 && !players.Any(p=>p.Id==selectedPlayer))
         {
@@ -531,7 +532,8 @@ public sealed partial class CombatReportOverlay
                 Relic.Relics(content,range,room:stop);
         }
         else if(page==Page.Relics && range.Count==0 && selectedPlayer is {} relicOwner &&
-            Rooms.EffectRooms(range).Any(s=>RelicProjection.RoomEntries(s.Room,relicOwner).Any()))
+            Rooms.EffectRooms(range).Any(s=>RelicProjection.RoomEntries(s.Room,relicOwner).Any() ||
+                s.Room.CardChoices.Any(c=>c.PlayerId==relicOwner && c.Source.StartsWith("RELIC.",StringComparison.Ordinal))))
         {
             scroll.VerticalScrollMode=ScrollContainer.ScrollMode.Auto;
             Relic.Relics(content,range);
@@ -625,13 +627,13 @@ public sealed partial class CombatReportOverlay
     }
 
     internal static VBoxContainer DetailBody(Container host,string key,string name,Texture2D? icon,Control? badge=null,
-        string? inspectId=null,DeckCardSnapshot? card=null)
+        string? inspectId=null,DeckCardSnapshot? card=null,decimal? amount=null)
     {
         var title=new HBoxContainer {Name=key+"Heading"};
         title.AddThemeConstantOverride("separation",10);
         host.AddChild(title);
         ReportSelectionRow.AddTitle(title,name,icon,badge:badge);
-        if(inspectId!=null)ReportInspection.BindSourceInspection(title,inspectId,card,art:icon);
+        if(inspectId!=null)ReportInspection.BindSourceInspection(title,inspectId,card,art:icon,amount:amount);
         var body=new VBoxContainer {Name=key};
         body.AddThemeConstantOverride("separation",8);
         host.AddChild(body);
@@ -744,11 +746,14 @@ public sealed partial class CombatReportOverlay
             foreach(var player in current.Players)seats.TryAdd(player.Id,seats.Count);
     }
 
-    internal static string MemberName(List<PlayerReport> players,PlayerReport p)
+    internal static string SeatName(string name,int index)=>
+        "P"+(index+1)+" "+(name.Length>0?name:ModText.Get("players.player"));
+
+    internal static string MemberName(List<PlayerReport> players,PlayerReport p,int? seat=null)
     {
         string name=PlayerLabel(p);
         if(name.Length>0 && players.Count(q=>PlayerLabel(q)==name)==1)return name;
-        return "#"+(players.IndexOf(p)+1)+" "+(name.Length>0?name:ModText.Get("players.player"));
+        return SeatName(name,seat??players.FindIndex(q=>q.Id==p.Id));
     }
 
     internal static string Name(string key) => key switch

@@ -4,7 +4,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using CombatStatistics.Core;
 using Godot;
-using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 
@@ -13,11 +12,11 @@ namespace CombatStatistics.UI;
 internal sealed partial class ReportInspection
 {
     // The grid may recycle its cells. Resolve the snapshot only on right click.
-    private sealed record Inspectable(string Kind,Func<AbstractModel?> Resolve,Texture2D? Art=null,
+    private sealed record Inspectable(string Kind,Func<AbstractModel?>? Resolve=null,Texture2D? Art=null,
         string? Title=null,decimal? Amount=null,PotionSnapshot? Potion=null,
-        Func<DeckCardSnapshot?>? Snapshot=null,IEnumerable<DeckCardSnapshot>? Versions=null);
+        Func<DeckCardSnapshot?>? Snapshot=null,IEnumerable<DeckCardSnapshot>? Versions=null,Func<NativeCardFace?>? Face=null);
     private static readonly ConditionalWeakTable<Control,Inspectable> inspectionTargets=new();
-    private sealed record InspectionPage(AbstractModel? Model,Inspectable Entry,DeckCardSnapshot? Card);
+    private sealed record InspectionPage(AbstractModel? Model,Inspectable Entry,DeckCardSnapshot? Card,NativeCardFace? Face);
     internal ColorRect? inspecting;
     private Control? inspectionFocus;
     private readonly List<(Inspectable Entry,DeckCardSnapshot? Card)> inspectionPages=[];
@@ -29,8 +28,8 @@ internal sealed partial class ReportInspection
     internal static string InspectHint(Control tile)=>inspectionTargets.TryGetValue(tile,out var entry)?
         ModText.Get(entry.Kind=="CARD"?"common.inspectCard":"common.inspectItem"):"";
 
-    internal static void BindCardInspection(Control target,Control tile,Func<CardModel?> model,Func<DeckCardSnapshot?> snapshot)=>
-        BindInspection(target,tile,new("CARD",model,Snapshot:snapshot));
+    internal static void BindCardInspection(Control target,Control tile,Func<NativeCardFace?> face,Func<DeckCardSnapshot?> snapshot)=>
+        BindInspection(target,tile,new("CARD",Snapshot:snapshot,Face:face));
 
     internal static void BindSourceInspection(Control target,string id,DeckCardSnapshot? card=null,
         Control? tile=null,Texture2D? art=null,string? title=null,decimal? amount=null,
@@ -42,14 +41,12 @@ internal sealed partial class ReportInspection
         if(kind=="CARD")
         {
             if(card==null || card.UpgradeLevel<0 || card.CardId!=id)return;
-            BindInspection(target,tile??target,new(kind,()=>null,art,Snapshot:()=>card,Versions:versions));
+            BindInspection(target,tile??target,new(kind,Art:art,Snapshot:()=>card,Versions:versions));
         }
         else if(kind is "RELIC" or "POTION" or "ORB" or "ENCHANTMENT")
             BindInspection(target,tile??target,new(kind,()=>RoomPage.RoomModel(id),art,title,amount));
         else return;
         if(target.MouseFilter==Control.MouseFilterEnum.Ignore)target.MouseFilter=Control.MouseFilterEnum.Pass;
-        if(target is Button {ToggleMode:true} button)
-            button.Toggled+=_=>ReportHints.AppendAction(target,InspectHint(tile??target));
         ReportHints.AppendAction(target,InspectHint(tile??target));
     }
 
@@ -135,19 +132,19 @@ internal sealed partial class ReportInspection
     private static InspectionPage? ResolvePage(Inspectable entry,DeckCardSnapshot? card)
     {
         AbstractModel? model=null;
+        NativeCardFace? face=null;
         try
         {
-            model=entry.Resolve();
-            if(model==null && card is {UpgradeLevel:>=0})
-                model=NativeCardFace.Restore(card,LocManager.Instance?.Language);
+            if(card is {UpgradeLevel:>=0})face=entry.Face?.Invoke()??NativeCardFace.Restore(card);
+            else model=entry.Resolve?.Invoke();
         }
         catch(Exception error)
         {
             GD.PushWarning("[CombatStatistics] Cannot restore inspection target: "+error.Message);
         }
-        if(model==null && (card==null || card.UpgradeLevel<0 ||
+        if(model==null && face==null && (card==null || card.UpgradeLevel<0 ||
             card.Name.Length==0 && card.DescriptionText.Length==0 && card.PortraitHash.Length==0))return null;
-        return new(model,entry,card);
+        return new(model,entry,card,face);
     }
 
     private void ShowInspection(int index,bool reset=true)
@@ -159,16 +156,16 @@ internal sealed partial class ReportInspection
             var (entry,card)=inspectionPages[inspectionIndex];
             if(reset)currentPage=ResolvePage(entry,card);
             if(currentPage is not {} page){FinishInspection();return;}
-            if(reset)previewUpgrade=page.Model is CardModel {IsUpgraded:true};
+            if(reset)previewUpgrade=page.Face?.IsUpgraded==true;
             inspectionSize=overlay.tree.Root.GetVisibleRect().Size;
             HudRankings.ClearHudRows(inspecting);
             try { DrawInspection(inspecting,page,inspectionSize); }
-            catch(Exception error) when(page.Model is CardModel && page.Card!=null)
+            catch(Exception error) when(page.Face!=null && page.Card!=null)
             {
                 GD.PushWarning("[CombatStatistics] Using recorded card face: "+error.Message);
                 HudRankings.ClearHudRows(inspecting);
                 previewUpgrade=false;
-                currentPage=page with {Model=null};
+                currentPage=page with {Face=null};
                 DrawInspection(inspecting,currentPage,inspectionSize);
             }
         }

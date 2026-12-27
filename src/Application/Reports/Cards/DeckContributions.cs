@@ -8,6 +8,19 @@ namespace CombatStatistics.Application.Reports;
 internal sealed partial class DeckContributions(DeckCardRow row)
 {
     internal DeckCardRow Row {get;}=row;
+
+    // Costs distinguish displayed copies, not the source of an effect. Keep one
+    // contribution row even when its generated copies have different costs.
+    internal List<(DeckCardSnapshot Face,int Count)>? GeneratedCostVariants(bool merged)
+    {
+        if(Row is not {Origin:"generated",ExternalModel:true,CountKnown:true,Count:>1,CreationDetails.Count:>1} ||
+            !Row.CreationDetails.Any(c=>c.Face.RecordedEnergyCost!=Row.RecordedEnergyCost) ||
+            Row.CreationDetails.Any(c=>c.Count<1 || c.Count!=decimal.Truncate(c.Count)))return null;
+        if(!merged)return Row.CreationDetails.SelectMany(c=>Enumerable.Repeat((c.Face,1),(int)c.Count)).ToList();
+        return Row.CreationDetails.GroupBy(c=>c.Face.RecordedEnergyCost)
+            .Select(g=>(g.First().Face,g.Sum(c=>(int)c.Count))).ToList();
+    }
+
     internal string[] Range=[];
     internal readonly List<UtilityEffect> Effects=new();
     internal IReadOnlyList<UtilityEffect> RangeEffects=[];
@@ -21,10 +34,7 @@ internal sealed partial class DeckContributions(DeckCardRow row)
     internal decimal AllyBonus;
     internal readonly List<ContributionTrend.Sample> Unlocated=new();
     internal readonly List<UtilityEffect> DamageOutcomes=new();
-    internal decimal TotalDamage=>Row.Damage+Totals.GetValueOrDefault("triggeredDamage")
-        -Row.DamageDetails.Where(d=>EffectMetrics.IsDoom(d.Hit.Source)).Sum(d=>d.Amount)
-        -Triggered.Where(t=>EffectMetrics.IsDoom(t.Key.Item2.Source)).Sum(t=>t.Value)
-        +DamageOutcomes.Sum(e=>e.Amount);
+    internal decimal TotalDamage=>Row.Damage+Totals.GetValueOrDefault("triggeredDamage")+DamageOutcomes.Sum(e=>e.Amount);
     internal decimal Provided=>Math.Max(0,Totals.GetValueOrDefault("bonus")-
         Bonuses.Where(b=>Includes(b.Key.Item1,b.Key.Item2)).Sum(b=>b.Value));
     internal bool Includes(BattleReport battle,HitReport hit)=>Triggered.ContainsKey((battle,hit)) ||
@@ -65,7 +75,7 @@ internal sealed partial class DeckContributions(DeckCardRow row)
             AllyTriggerDamage+=trigger.AllyDamage;
             ExtraTriggerEffect=ExtraTriggerEffect==null || ExtraTriggerEffect==hit.Source?hit.Source:"";
         }
-        if(ally)AllyBonus+=amount;
+        if(ally && metric=="bonus")AllyBonus+=amount;
     }
 
     internal static bool IsVisibleDeckCard(DeckContributions card) =>
@@ -109,32 +119,56 @@ internal sealed partial class CardBreakdown
 {
     public static CardBreakdown ForDeck(string player,DeckContributions card)
     {
-        var row=new CardBreakdown {Id=card.Row.CardId,Direct=card.Row.Damage,
-            Bonus=card.Totals.GetValueOrDefault("bonus"),Assist=card.AllyBonus,
-            Triggered=card.Totals.GetValueOrDefault("triggeredDamage")};
+        var row=ForSegment(player,card,null,null);
+        row.Bonus=card.Totals.GetValueOrDefault("bonus");
+        row.Assist=card.AllyBonus;
+        row.Provided=card.Provided;
+        return row;
+    }
+
+    // Select settled shares. Damage charts may group realized Doom by its application turn.
+    internal static CardBreakdown ForSegment(string player,DeckContributions card,BattleReport? fight,int? round,
+        DoomTimeline? byApplication=null)
+    {
+        var shifted=fight!=null && round!=null && byApplication?[fight].Moved==true?byApplication[fight]:null;
+        bool Reassigned(HitReport? hit)=>shifted!=null && hit!=null && EffectMetrics.IsDoom(hit.Source);
+        bool Includes(BattleReport battle,int? turn)=>(fight==null || battle==fight) && (round==null || round==turn);
+        var row=new CardBreakdown {Id=card.Row.CardId};
+        if(fight==null)
+        {
+            row.Direct=card.Row.Damage;
+            row.Triggered=card.Totals.GetValueOrDefault("triggeredDamage");
+        }
         foreach(var (battle,hit,amount) in card.Row.DamageDetails)
         {
-            if(hit.DamageOwners.Count>0 || hit.Source!=row.Id && AutonomousEffect(hit.Source))
+            if(Reassigned(hit) || !Includes(battle,hit.Round))continue;
+            if(fight!=null)row.Direct+=amount;
+            if(IsIndirect(hit,row.Id))
             {
                 row.IndirectOwned+=amount;
-                bool doom=hit.Source is "DOOM" or "POWER.DOOM" or "POWER.DOOM_POWER";
-                if(doom)row.Doom+=amount;
-                var key=new TriggerOrigin(hit.PlayerId,hit.Source,doom);
-                row.TriggerParts[key]=row.TriggerParts.GetValueOrDefault(key)+amount;
+                row.AddTriggerPart(hit,amount,owned:true);
             }
             else if(hit.AttributionStatus is "unresolved" or "limit" || hit.Contributions.Sum(c=>c.Amount)>amount)row.Unsplit+=amount;
-            else foreach(var c in hit.Contributions.Where(c=>c.Amount!=0))
-            {
-                if(c.PlayerId.Length==0){row.UnownedBonus+=c.Amount;continue;}
-                var key=new BonusOrigin(c.PlayerId,c.EffectSource.Length==0?c.Source:c.EffectSource,c.Source);
-                row.Bonuses[key]=row.Bonuses.GetValueOrDefault(key)+c.Amount;
-                if(c.PlayerId==player)row.Own+=c.Amount;else row.Ally+=c.Amount;
-            }
+            else row.AddModifiers(player,hit);
         }
-        foreach(var (where,amount) in card.Triggered)row.AddTriggerPart(where.Item2,amount);
-        foreach(var e in card.DamageOutcomes)
-            row.OutcomeDamage[e.Metric]=row.OutcomeDamage.GetValueOrDefault(e.Metric)+e.Amount;
-        row.Provided=card.Provided;
+        foreach(var ((battle,hit),amount) in card.Triggered)
+        {
+            if(Reassigned(hit) || !Includes(battle,hit.Round))continue;
+            if(fight!=null)row.Triggered+=amount;
+            row.AddTriggerPart(hit,amount);
+        }
+        if(fight!=null && round==null)
+        {
+            row.Direct+=card.Row.UnlocatedDamage.Where(d=>d.Battle==fight).Sum(d=>d.Amount);
+            row.Triggered+=card.Unlocated.Where(d=>d.Battle==fight && d.Metric=="triggeredDamage").Sum(d=>d.Amount);
+        }
+        row.AddOutcomes(fight==null?card.DamageOutcomes:card.DamageOutcomes.Where(e=>!Reassigned(e.OutcomeHit) && Includes(e.Battle,e.RecordedRound)));
+        if(shifted!=null)
+            foreach(var slice in shifted.Slices.Where(s=>s.Turn==round))
+            {
+                row.Triggered+=slice.Amount;
+                row.AddTriggerPart(slice.Hit,slice.Amount);
+            }
         return row;
     }
 }

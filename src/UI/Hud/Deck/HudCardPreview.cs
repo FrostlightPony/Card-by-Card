@@ -1,9 +1,7 @@
 using System;
 using CombatStatistics.Game;
 using CombatStatistics.Core;
-using MegaCrit.Sts2.Core.Localization;
 using Godot;
-using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Models;
 
 namespace CombatStatistics.UI;
@@ -50,7 +48,7 @@ internal sealed class HudCardPreview
         {
             try
             {
-                if(NativeCardFace.FromRecord(panel,ranked,LocManager.Instance?.Language)!=null)return;
+                if(NativeCardFace.Restore(ranked)?.Create(panel)!=null)return;
             }
             catch(Exception) { /* The recorded model may be unavailable in this session. */ }
             var fallback=new HudFrame();
@@ -58,10 +56,10 @@ internal sealed class HudCardPreview
             fallback.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
             var body=new VBoxContainer();
             fallback.AddChild(body);
-            if(GameLabels.ArchivedPortrait(ranked) is {} art)
+            if(MetricPresentation.RecordedCardArt(ranked,ranked.CardId) is {} art)
                 body.AddChild(new TextureRect {Texture=art,CustomMinimumSize=new(0,size.Y*.38f),
                     ExpandMode=TextureRect.ExpandModeEnum.IgnoreSize,StretchMode=TextureRect.StretchModeEnum.KeepAspectCentered});
-            body.AddChild(new Label {Text=ranked.Name+"\n"+StringHelper.StripBbCode(ranked.DescriptionText),
+            body.AddChild(new Label {Text=ranked.Name+"\n"+RoomPage.CardDescriptionText(ranked.DescriptionText),
                 AutowrapMode=TextServer.AutowrapMode.WordSmart});
             return;
         }
@@ -71,9 +69,7 @@ internal sealed class HudCardPreview
         try
         {
             // Previewing an isolated model leaves the card in its original pile.
-            var preview=NativeCardFace.Create(panel,CardModel.FromSerializable(card.ToSerializable()));
-            if(preview.GetNodeOrNull<TextureRect>("%Portrait") is {} picture && LiveDeck.Portrait(card) is {} art)
-                picture.Texture=art;
+            new NativeCardFace(CardModel.FromSerializable(card.ToSerializable()),LiveDeck.Portrait(card)).Create(panel);
         }
         catch(Exception)
         {
@@ -81,7 +77,7 @@ internal sealed class HudCardPreview
             panel.AddChild(frame);
             frame.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
             string title=entry.Name;
-            try {title+="\n"+StringHelper.StripBbCode(card.GetDescriptionForPile(live.Pile));}
+            try {title+="\n"+RoomPage.CardDescriptionText(card.GetDescriptionForPile(live.Pile));}
             catch(Exception) { /* Some community cards only supply a title outside combat. */ }
             frame.AddChild(new Label {Text=title,AutowrapMode=TextServer.AutowrapMode.WordSmart});
         }

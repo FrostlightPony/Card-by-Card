@@ -10,6 +10,7 @@ internal sealed class RunSession(IRunArchive archive)
 {
     private List<BattleReport>? combinedHistory;
     private readonly List<BattleReport> recovered = [];
+    private (BattleReport Battle, Func<bool> Select)? pendingStart;
 
     internal RunArchiveData Data => archive.Data;
     internal BattleReport? Current { get; private set; }
@@ -20,13 +21,13 @@ internal sealed class RunSession(IRunArchive archive)
     {
         var previous = Data;
         try { archive.Select(profile, key, legacyFile, seed, resumeKey); }
-        finally { if (!ReferenceEquals(previous, Data)) ForgetRecovered(); }
+        finally { if (!ReferenceEquals(previous, Data)) Reset(); }
     }
 
     internal void ResumeAtCheckpoint(int settledFloors)
     {
         try { archive.ResumeAtCheckpoint(settledFloors); }
-        finally { ForgetRecovered(); }
+        finally { Reset(); }
     }
 
     internal void Recover(RunArchiveData live, Func<RunArchiveData?> readSibling)
@@ -43,16 +44,26 @@ internal sealed class RunSession(IRunArchive archive)
         }
     }
 
-    internal void Begin(BattleReport battle, string key)
+    internal bool Owns(BattleReport battle) =>
+        ReferenceEquals(Current, battle) || ReferenceEquals(pendingStart?.Battle, battle);
+
+    internal void Begin(BattleReport battle, Func<bool> select)
+    {
+        Current = null;
+        pendingStart = null;
+        if (select()) Register(battle);
+        else pendingStart = (battle, select);
+    }
+
+    private void Register(BattleReport battle)
     {
         Current = battle;
-        battle.Id = key;
         try { archive.Begin(battle); }
         finally
         {
             if (combinedHistory != null)
             {
-                recovered.RemoveAll(b => b.Id == key || b.Floor > battle.Floor);
+                recovered.RemoveAll(b => b.Id == battle.Id || b.Floor > battle.Floor);
                 RefreshHistory();
             }
         }
@@ -60,13 +71,23 @@ internal sealed class RunSession(IRunArchive archive)
 
     internal void Finish(BattleReport battle)
     {
-        if (!ReferenceEquals(Current, battle)) return;
-        try { archive.Finish(battle); }
+        if (!Owns(battle)) return;
+        try
+        {
+            if (pendingStart is {} pending)
+            {
+                pendingStart = null;
+                if (!pending.Select()) return;
+                Register(battle);
+            }
+            archive.Finish(battle);
+        }
         finally { Current = null; RefreshHistory(); }
     }
 
     internal void Abort(BattleReport battle)
     {
+        if (ReferenceEquals(pendingStart?.Battle, battle)) pendingStart = null;
         if (!ReferenceEquals(Current, battle)) return;
         try { archive.Abort(battle); }
         finally { Current = null; }
@@ -74,9 +95,15 @@ internal sealed class RunSession(IRunArchive archive)
 
     internal void Close()
     {
+        Reset();
+        archive.Close();
+    }
+
+    private void Reset()
+    {
+        pendingStart = null;
         Current = null;
         ForgetRecovered();
-        archive.Close();
     }
 
     internal bool SetRoute(List<RouteNodeReport> nodes) => archive.SetRoute(nodes);

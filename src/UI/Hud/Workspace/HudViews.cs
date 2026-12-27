@@ -23,14 +23,18 @@ internal sealed partial class HudWorkspace
 
     private static string RangeTitle(int round)=>round switch
     {
-        0=>ModText.Get("hud.battle"),<0=>ModText.Get("hud.current"),_=>GameLabels.Turn(round)
+        HudRanking.RunScope=>ModText.Get("hud.run"),0=>ModText.Get("hud.battle"),<0=>ModText.Get("hud.current"),_=>GameLabels.Turn(round)
     };
 
-    internal string TabTitle(HudWindow id)
+    internal string TabTitle(HudWindow id,List<HudWindow>? tabs=null)
     {
-        var option=overlay.preferences.Hud.Panes[id];
+        var options=overlay.preferences.Hud.Panes;
+        var option=options[id];
         if(option.Metric==HudMetric.None)return ViewTitle(id);
-        return ModText.Get("hud.scopeMetric",RangeTitle(option.Round),ViewTitle(id));
+        string title=ModText.Get("hud.scopeMetric",RangeTitle(option.Round),ViewTitle(id));
+        if(tabs==null || tabs.Count<2)return title;
+        var copies=tabs.FindAll(t=>options[t].Metric==option.Metric && options[t].Round==option.Round);
+        return copies.Count>1?title+" "+(copies.IndexOf(id)+1):title;
     }
 
     private static readonly (string Section,HudMetric[] Items)[] PlayerChoices=

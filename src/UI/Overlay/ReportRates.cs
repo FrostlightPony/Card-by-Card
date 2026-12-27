@@ -91,7 +91,7 @@ public sealed partial class CombatReportOverlay
     {
         if(!preferences.ShowTurnRates || axis!="rooms")return false;
         string kind=GeneratedOutcomes.OriginalMetric(metric)??metric;
-        return kind is "hpLost" or "draw" or ContributionTrend.TotalDamage or ContributionTrend.IndirectDamage || EffectMetrics.IsAppliedStacks(kind) ||
+        return kind is "hpLost" or "draw" or "energy" or ContributionTrend.TotalDamage or ContributionTrend.IndirectDamage || EffectMetrics.IsAppliedStacks(kind) ||
             DeckContributions.IsDamage(kind) || ContributionPage.MetricPage(kind)==Page.Block;
     }
 
@@ -107,14 +107,15 @@ public sealed partial class CombatReportOverlay
     internal static string RateText(string metric,decimal value,int? turns) => turns is >0
         ?RateNumber(metric,value,turns)+" "+ModText.Get("rates.turn"):"—";
 
-    internal static string RateBasis(string name,string metric,decimal amount,int? turns,bool team=false,bool generated=false) =>
-        name+" "+UtilityAmount(metric,amount)+"\n"+RateHint(turns,team)+
+    internal static string RateBasis(string name,string metric,decimal amount,int? turns,bool team=false,bool generated=false,bool relic=false) =>
+        name+" "+UtilityAmount(metric,amount)+"\n"+RateHint(turns,team,relic)+
         (generated && turns is >0?"\n"+ModText.Get("rates.generatedTurns"):"");
 
-    internal static string RateHint(int? turns,bool team=false) => turns switch
+    internal static string RateHint(int? turns,bool team=false,bool relic=false) => turns switch
     {
         null=>ModText.Get("rates.thisRangeLacksCompleteEligibleTurnRecords"),
         0=>ModText.Get("rates.noEligibleTurns"),
+        _ when relic=>ModText.Get("rates.relicTurns")+turns,
         _=>ModText.Get("rates.eligibleTurns")+turns+
             (team?ModText.Get("rates.atLeastOneTeammateAlive"):"")
     };

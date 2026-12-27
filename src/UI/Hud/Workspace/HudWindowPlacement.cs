@@ -13,7 +13,6 @@ internal sealed class HudWindowPlacement(Control window,Control header,Action<fl
     private MouseButton activeButton;
     internal bool Dragging=>offset!=null;
     internal Vector2 Pointer=>pointer;
-    internal Vector2? LastPosition {get;private set;}
     internal bool AllowsDocking=>activeButton!=MouseButton.Right && !Godot.Input.IsKeyPressed(Key.Alt);
     internal Func<Control,bool>? OpenSettings;
     internal Func<bool>? CanZoom;
@@ -30,10 +29,11 @@ internal sealed class HudWindowPlacement(Control window,Control header,Action<fl
         var placement=new HudWindowPlacement(window,header,save,readZoom:readZoom,saveZoom:saveZoom);
         header.MouseDefaultCursorShape=Control.CursorShape.Move;
         header.GuiInput+=placement.Input;
-        window.TreeEntered+=()=>window.GetWindow().FocusExited+=placement.Cancel;
-        window.TreeExiting+=()=>window.GetWindow().FocusExited-=placement.Cancel;
         window.VisibilityChanged+=()=>{if(!window.IsVisibleInTree())placement.Cancel();};
+        // A newly added ranking can already be in the tree when we bind its header.
         var listener=new WindowDragInput {Placement=placement};
+        listener.TreeEntered+=()=>window.GetWindow().FocusExited+=placement.Cancel;
+        listener.TreeExiting+=()=>window.GetWindow().FocusExited-=placement.Cancel;
         window.AddChild(listener);
         listener.SetProcessInput(true);
         return placement;
@@ -154,6 +154,5 @@ internal sealed class HudWindowPlacement(Control window,Control header,Action<fl
             new Vector2(left is {} x?x*room.X:initial.X,top is {} y?y*room.Y:initial.Y);
         var position=point.Clamp(Vector2.Zero,room);
         if(window.Position!=position)window.Position=position;
-        LastPosition=position;
     }
 }

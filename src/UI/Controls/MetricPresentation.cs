@@ -119,7 +119,9 @@ internal static class MetricPresentation
     internal static Texture2D? UtilityMetricIcon(string metric,List<BattleReport> battles,string owner,string? provider=null,CharacterModel? character=null)
     {
         metric=GeneratedOutcomes.OriginalMetric(metric)??metric;
-        if(metric=="extraTriggers")return ReportIcons.Metric("hitCount");
+        if(metric=="extraTriggers")return ReportIcons.Metric("triggeredDamage");
+        if(metric=="extraTargets")return ReportIcons.Metric("targets");
+        if(metric=="extraTargetDamage")return ReportIcons.Metric("indirectDamage");
         if(metric=="allyTriggerDamage")return ReportIcons.Metric("teammates");
         if(metric=="hp")return RoomPage.HealthIcon();
         if(metric=="gold")return UiTexture(OverviewPage.GoldIcon);
@@ -194,6 +196,7 @@ internal static class MetricPresentation
                 GameLabels.HasPortraitConflict(face,current.Portrait)) return face.Name;
         }
         string name=ModelLabel("CARD",id,face?.Name??id);
+        if(face?.DisplayLevel>0)return name+"+"+face.DisplayLevel;
         return level>0 && !name.Contains('+')?name+(level==1?"+":"+"+level):name;
     }
 
@@ -210,6 +213,7 @@ internal static class MetricPresentation
 
     internal static Texture2D? RecordedCardArt(DeckCardSnapshot? face,string id)
     {
+        if(face?.DisplayLevel>0)return GameLabels.ArchivedPortrait(face)??RoomPage.ItemTexture("card",id);
         if(face!=null && (face.ExternalModel || face.PortraitHash.Length>0 || face.PortraitPath.Length>0))
             return GameLabels.ArchivedPortrait(face);
         // An older record can lack both an instance and its external-model flag.

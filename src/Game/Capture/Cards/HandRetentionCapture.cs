@@ -19,6 +19,8 @@ internal static partial class CardCapture
     internal static void ClearCardHistory()
     {
         replayLayers.Clear();
+        Growth.Clear();
+        Attacking.Value=null;
         retainedHand.Clear();
         FlushPreventers.Clear();
     }

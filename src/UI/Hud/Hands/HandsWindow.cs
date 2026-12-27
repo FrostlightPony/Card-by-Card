@@ -114,7 +114,7 @@ internal sealed partial class HudRoster
             if(pick.GetIndex()!=slot)pick.GetParent().MoveChild(pick,slot);
             int index=0;
             while(players[index]!=teammate)index++;
-            string caption=captions.Count(n=>n==captions[index])>1?"#"+(index+1)+" "+captions[index]:captions[index];
+            string caption=captions[index];
             bool selected=ShowAllyHand(teammate);
             if(pick.ButtonPressed!=selected)pick.SetPressedNoSignal(selected);
             string hint=ModText.Get("hud.showAllyHand",caption);
@@ -129,14 +129,17 @@ internal sealed partial class HudRoster
 
     private void UpdateHandsWindow(Vector2 viewport)
     {
-        handsWindow.Visible=overlay.Hud.ShowsPane(HudWindow.Hands) && GameCapture.InCombat && !overlay.hideSpectatorWindows;
+        handsWindow.Visible=overlay.Hud.ShowsPane(HudWindow.Hands) && !overlay.hideSpectatorWindows;
         if(!handsWindow.Visible){handsPlacement.Cancel();return;}
-        handsTitle.Text=ModText.Get("miniWindow.handsShort");
-        handsEmpty.Text=ModText.Get("hud.noHands");
-        handsEmpty.Visible=!handsRows.GetChildren().OfType<Control>().Any(row=>row.Visible);
         float zoom=overlay.Hud.Group(HudWindow.Hands).Zoom;
-        overlay.Hud.SizeHudWindow(HudWindow.Hands,handsWindow,handsScroll,handsRows,viewport,HandWidth+22,
-            Math.Max(StatusRowHeight,viewport.Y*.64f/zoom));
+        if(!overlay.Hud.hudCombat)overlay.Hud.SizeCollapsedHud(HudWindow.Hands,viewport);
+        else
+        {
+            handsEmpty.Text=ModText.Get("hud.noHands");
+            handsEmpty.Visible=!handsRows.GetChildren().OfType<Control>().Any(row=>row.Visible);
+            overlay.Hud.SizeHudWindow(HudWindow.Hands,handsWindow,handsScroll,handsRows,viewport,HandWidth+22,
+                Math.Max(StatusRowHeight,viewport.Y*.64f/zoom));
+        }
         HudWindowPlacement.ScaleToFit(handsWindow,viewport,zoom);
         handsPlacement.Place(viewport,statusWindow.Visible?statusWindow.GetGlobalRect().Position+new Vector2(20,20):new Vector2(12,80),null,null);
     }

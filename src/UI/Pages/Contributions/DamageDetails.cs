@@ -44,23 +44,22 @@ internal sealed partial class ContributionPage
 
     internal void DrawDamage(List<BattleReport> range,List<StatEntry> myEntries,List<ContributionSource> sources)
     {
-        var (ranking,details)=overlay.CreateColumns();
-        ContributionSource? source=null;
-        overlay.Section(ranking,"cards",ModText.Get("contributions.sources"),g=>source=Cards(g,range,sources),headerRight:DamageSortPicker());
-        if(!overlay.preferences.Sections.GetValueOrDefault("cards",true))source=Cards(null,range,sources);
-        if(source!=null)DrawContributionDetails(details,range,myEntries,source);
+        var (ranking,details,trends)=SourceColumns();
+        var host=SourceRanking(ranking,()=>damageSortMode=="bonus"?"bonus":"totalDamage",DamageSortPicker());
+        var source=Cards(host,range,sources);
+        if(source!=null)DrawContributionDetails(details,range,myEntries,source,trends);
     }
 
     private ContributionSource? Cards(VBoxContainer? host,List<BattleReport> battles,List<ContributionSource> sources)
     {
         var bars=sources.Where(row=>row.Damage!=null &&
-            (row.Dealt>0 || row.Provided>0 || row.Damage.Doom>0 || overlay.DeckLinks.deckSource!=null && ReferenceEquals(row.Card,overlay.DeckLinks.deckSource))).Select(row=>
+            (row.Dealt>0 || row.Provided>0 || row.DoomStacks>0 || overlay.DeckLinks.deckSource!=null && ReferenceEquals(row.Card,overlay.DeckLinks.deckSource))).Select(row=>
         {
             var (rate,turns)=ContributionRate(battles,row);
             decimal? width=ContributionSortValue(row.Dealt,rate,turns);
             return (Source:row,UseRate:rate,Turns:turns,Width:width);
         }).ToList();
-        var ranked=bars.Select(bar=>bar.Source).Concat(sources.Where(row=>row.RelicDamage!=default)).Distinct().ToList();
+        var ranked=bars.Select(bar=>bar.Source).Concat(sources.Where(row=>row.RelicDamage!=default || row.OutcomeBonuses.Any())).Distinct().ToList();
         if(damageSortMode!="name")
             ranked=ranked.OrderByDescending(row=>ContributionSortValue(damageSortMode switch
                 {"bonus"=>row.Provided,_=>row.Dealt},
@@ -95,90 +94,25 @@ internal sealed partial class ContributionPage
             var focused=stats?.Row;
             bool focusedFromDeck=overlay.DeckLinks.deckSource!=null && focused!=null && DamageDefinition(overlay.DeckLinks.deckSource.Row)==variant;
             bool active=source==selected && (stats==null || SelectedPart(stats,source.Source.Owner)==stats);
-            bool legendOpen=active && hiddenDamageLegend!=(b.Id,variant);
-            string Value(decimal value)=>useRate?RateText("damage",value,turns):N(value);
-            var parts=new List<(Color Color,decimal Value,decimal Amount,string Label,string Owner,string Effect,string Icon)>();
-            string OwnerName(string owner)=>owner==overlay.selectedPlayer?ModText.Get("damage.self"):
-                battles.SelectMany(r=>r.Players).Where(p=>p.Id==owner).Select(PlayerLabel)
-                    .LastOrDefault()??ModText.Get("damage.ally");
-            void Part(Color color,decimal value,string caption,string owner="",string effect="",string icon="damage")
-            {
-                if(value!=0)parts.Add((color,
-                    useRate?(turns is >0?value/turns.Value:0):value,value,caption+" "+Value(value),owner,effect,icon));
-            }
-            Part(ReportPalette.BaseDamage,b.Base,ModText.Get("common.baseDamage"));
-            foreach(var (origin,value) in b.Bonuses.OrderByDescending(x=>x.Key.PlayerId==overlay.selectedPlayer)
-                .ThenBy(x=>x.Key.PlayerId).ThenBy(x=>x.Key.Effect).ThenBy(x=>x.Key.Source))
-            {
-                string effect=Display(battles,origin.PlayerId,origin.Effect);
-                string provider=Display(battles,origin.PlayerId,origin.Source);
-                Part(BonusColor(origin with {Source=origin.Effect}),value,
-                    OwnerName(origin.PlayerId)+"  "+effect+(provider==effect?"":" ("+provider+")"),
-                    origin.PlayerId,origin.Effect);
-            }
-            Part(UnownedColor,b.UnownedBonus,ModText.Get("damage.unattributedBonusDamage"));
-            foreach(var related in b.OutcomeDamage)
-                Part(ReportPalette.TriggerSource(b.Id),related.Value,MetricName(related.Key),icon:related.Key);
-            Part(UnsplitColor,b.Unsplit,ModText.Get("damage.unallocatedDamage"));
-            foreach (var (origin, amount) in b.TriggerParts.Where(x=>!x.Key.Doom).OrderBy(x => x.Key.Source, StringComparer.Ordinal).ThenBy(x => x.Key.Effect, StringComparer.Ordinal)
-                .ThenBy(x => x.Key.Owner, StringComparer.Ordinal))
-            {
-                string effectId = origin.Effect.Length > 0 ? origin.Effect : origin.Source;
-                string effectSource = Display(battles, origin.Owner, origin.Source);
-                if (effectId != origin.Source)
-                    effectSource = Display(battles, origin.Owner, effectId) + " (" + effectSource + ")";
-                Part(ReportPalette.TriggerSource(effectId), amount,
-                    effectSource+"  "+ModText.Get("damage.triggeredDamageLabel"),origin.Owner,icon:effectId);
-            }
+            bool legendOpen=active && (SplitTrends || hiddenDamageLegend!=(b.Id,variant));
             var pick=RankingRow(list,battles,source,Page.Damage,
                 legendOpen && (!focusedFromDeck || overlay.DeckLinks.deckSourceManualPick),useRate,turns,()=>
             {
-                hiddenDamageLegend=legendOpen?(b.Id,variant):null;
+                hiddenDamageLegend=!SplitTrends && legendOpen?(b.Id,variant):null;
                 if(!active)SelectContributionSource(source);
                 else if(focusedFromDeck)overlay.DeckLinks.deckSourceManualPick=true;
                 overlay.refreshRequested=true;
             }).Action;
             if(focusedFromDeck || contributionTarget is {} target && target.Id==b.Id && active)overlay.DeckLinks.deckSourceButton=pick;
             if(width is not >0)return pick;
-            var groups=parts.GroupBy(p=>p.Owner).Select(group=>
-                (Owner:group.Key,Metrics:group.Select((part,index)=>(part,index))
-                    .GroupBy(x=>x.part.Effect.Length>0?(Effect:x.part.Effect,Index:-1):(Effect:"",Index:x.index))
-                    .Select(terms=>
-                    {
-                        var part=terms.First().part;
-                        string metric=part.Effect.Length>0?part.Effect:part.Icon;
-                        string value=Value(terms.Sum(x=>x.part.Amount));
-                        return (part.Color,Width:terms.Sum(x=>x.part.Value),
-                            Icon:UtilityMetricIcon(metric,battles,group.Key),Value:value,
-                            Hint:string.Join("\n",terms.Select(x=>x.part.Label)));
-                    }).ToList())).ToList();
-            var fills=groups.SelectMany(g=>g.Metrics).Where(metric=>metric.Width>0).ToList();
-            decimal positive=fills.Sum(metric=>metric.Width);
-            decimal scale=positive>0?Math.Min(1,width.Value/positive):1;
-            list.AddChild(SegmentedBar.Create(max,fills.Select(metric=>new SegmentedBar.Segment(metric.Color,
-                metric.Width*scale,Icon:metric.Icon,Hint:metric.Hint,BadgeValue:metric.Value))));
-            if(!legendOpen || fills.Count<2)return pick;
-
-            var legendGroups=new VBoxContainer();
-            legendGroups.AddThemeConstantOverride("separation",6);
-            list.AddChild(legendGroups);
-            foreach(var group in groups)
-            {
-                var legend=new HFlowContainer {MouseFilter=Control.MouseFilterEnum.Ignore,
-                    SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
-                legend.AddThemeConstantOverride("h_separation",10);
-                legendGroups.AddChild(legend);
-                if(group.Owner.Length>0)legend.AddChild(ReportPlayerBadge.Caption(OwnerName(group.Owner),
-                    overlay.CharacterPortrait(battles.SelectMany(b=>b.Players).FirstOrDefault(p=>p.Id==group.Owner)?.CharacterId??"")));
-                foreach(var part in group.Metrics)
-                {
-                    var label=ReportMetricBadge.Add(legend,"DamageLegendMetric",part.Icon,part.Value,18);
-                    label.AddThemeColorOverride("font_color",part.Color);
-                    var badge=label.GetParent<Control>();
-                    if(part.Icon!=null)ReportHints.SetMetric(badge,part.Hint,part.Icon,part.Value,part.Color);
-                    else ReportHints.Set(badge,part.Hint);
-                }
-            }
+            string Value(decimal value)=>useRate?RateText("damage",value,turns):N(value);
+            var parts=DamageParts(battles,b,Value,turns);
+            var fills=parts.Where(p=>p.Amount>0).ToList();
+            decimal positive=fills.Sum(p=>p.Amount);
+            decimal scale=width.Value/Math.Max(positive,source.Dealt);
+            list.AddChild(SegmentedBar.Create(max,fills.Select(p=>new SegmentedBar.Segment(p.Color,
+                p.Amount*scale,Icon:p.Icon,Hint:p.Hint,BadgeValue:p.Value))));
+            if(!SplitTrends && legendOpen && fills.Count>=2)DrawDamageLegend(list,battles,parts);
             return pick;
         }
     }
@@ -189,13 +123,14 @@ internal sealed partial class ContributionPage
         if(damage.Total>0)
         {
             string label=ModText.Get("chart.totalDamage");
-            decimal direct=damage.Direct-damage.IndirectOwned;
+            decimal direct=damage.DirectDamage;
             var parts=new List<string>();
             void Part(string name,decimal value)
             {
                 if(value>0)parts.Add(name+" "+format(value));
             }
             Part(ModText.Get("chart.directDamage"),direct);
+            Part(ModText.Get("damage.shortDoom",GameLabels.Doom),damage.Doom);
             decimal remaining=damage.EffectiveTriggered-damage.Doom;
             foreach(var group in damage.TriggerParts.Where(p=>!p.Key.Doom).GroupBy(p=>
                 (p.Key.Effect.Length>0?p.Key.Effect:p.Key.Source) switch
@@ -211,11 +146,13 @@ internal sealed partial class ContributionPage
             }
             Part(ModText.Get("damage.triggeredDamageLabel"),remaining);
             foreach(var part in damage.OutcomeDamage)Part(MetricName(part.Key),part.Value);
-            if(parts.Count>1 || direct==0)label+="\n"+string.Join(" + ",parts);
+            if(damage.Doom==damage.Total)label+="\n"+ModText.Get("damage.includedDoom",GameLabels.Doom,format(damage.Doom));
+            else if(parts.Count>1 || direct==0)label+="\n"+string.Join(" + ",parts);
             result.Add(("damage",label,format(damage.Total)));
         }
         if(damage.Provided>0)result.Add(("bonus",ModText.Get("sort.provided"),format(damage.Provided)));
-        if(damage.Doom>0)result.Add(("effectiveDoom",ModText.Get("damage.shortDoom",GameLabels.Doom),format(damage.Doom)));
+        if(damage.Doom>0 && damage.Doom!=damage.Total)
+            result.Add(("effectiveDoom",ModText.Get("damage.shortDoom",GameLabels.Doom),format(damage.Doom)));
         return result;
     }
 
@@ -226,7 +163,7 @@ internal sealed partial class ContributionPage
         _=>UtilityCardName(row,id,row.UpgradeLevel)
     };
 
-    private void DrawDamageDetails(SourceDetails details,List<BattleReport> battles,List<StatEntry> entries,ContributionSource source)
+    private void DrawDamageDetails(SourceDetails details,List<BattleReport> battles,List<StatEntry> entries,ContributionSource source,DoomTimeline? byApplication)
     {
         string id=source.Source.Id;
         var focused=source.Card;
@@ -251,6 +188,10 @@ internal sealed partial class ContributionPage
         }
         var outcomes=focused?.DamageOutcomes??ContributionTrend.AdditionalDamage(source.Source,null,source.Effects);
         var damageDetails=DetailGroups.DamageDetails(hits,overlay.selectedPlayer!,id,focused?.Row,outcomes);
+        if(byApplication!=null)
+            damageDetails=damageDetails.SelectMany(item=>item.Shares!=null && EffectMetrics.IsDoom(item.Hit.Source)
+                ?item.Shares.GroupBy(p=>byApplication.Turn(item.Hit,p)).Select(g=>item with {Shares=g.ToList()})
+                :[item]).ToList();
         hits=damageDetails.Select(item=>(item.Battle,item.Hit)).ToList();
         selectedHit = Math.Clamp(selectedHit, 0, hits.Count - 1);
         bool Direct(BattleReport battle,HitReport hit) => DetailGroups.IsDirectCardHit(hit,overlay.selectedPlayer!,id) &&
@@ -260,7 +201,9 @@ internal sealed partial class ContributionPage
             .Where(x=>x.Play.StartsWith("play:",StringComparison.Ordinal) && Direct(x.Battle,x.Hit))
             .GroupBy(x=>(x.Battle,x.Play)).ToDictionary(g=>g.Key,g=>g.First().Hit.Round);
         var choices=hits.Select((x,i)=>new SourceDetails.Choice(x.Battle,
-            playRounds.GetValueOrDefault((x.Battle,playKeys[i]),x.Hit.Round),playKeys[i],i)).ToList();
+            EffectMetrics.IsDoom(x.Hit.Source)?byApplication?.Turn(x.Hit,damageDetails[i].Shares?.FirstOrDefault())??x.Hit.Round:
+                playRounds.GetValueOrDefault((x.Battle,playKeys[i]),x.Hit.Round),
+            playKeys[i],i)).ToList();
         var playNumbers=choices.Select(choice=>choice.Battle).Distinct().ToDictionary(battle=>battle,battle=>
             battle.Plays.Where(play=>play.PlayerId==overlay.selectedPlayer && play.CardId==id &&
                 (focused==null || focused.Row.Matches(battle,play.CardId,play.Id)))
@@ -293,7 +236,7 @@ internal sealed partial class ContributionPage
                         ModText.Get("damage.round",round):ModText.Get("damage.unknownRound")):"",
                     EnemyVitalsText.ForHit(item.Battle,item.Hit),
                     N(Credited(item.Index,item.Hit))),
-                item=>{selectedHit=item.Index;overlay.refreshRequested=true;});
+                item=>selectedHit=item.Index,ModText.Get("damage.hitSequence"));
         }
         decimal Credited(int index,HitReport hit)=>chargeDamage.TryGetValue(index,out var amount)?amount:
             selectedShares[index]?.Sum(p=>p.Amount)??(hit.Blocked+hit.HpLoss);
@@ -327,9 +270,8 @@ internal sealed partial class ContributionPage
             decimal damage=direct.Sum(x=>x.Hit.Blocked+x.Hit.HpLoss);
             string hitCount=N(direct.Count);
             string average=N(damage/direct.Count);
-            string playHint=ModText.Get("damage.playSummary",direct.Count,average);
-            details.AddMetric(hitCount,"Metric_HitCount",UtilityMetricIcon("hitCount",battles,overlay.selectedPlayer!),playHint);
-            details.AddMetric(average,"Metric_AverageDamage",UtilityMetricIcon("averageDamage",battles,overlay.selectedPlayer!),playHint);
+            details.AddMetric(hitCount,"Metric_HitCount",UtilityMetricIcon("hitCount",battles,overlay.selectedPlayer!),ModText.Get("guide.hits"));
+            details.AddMetric(average,"Metric_AverageDamage",UtilityMetricIcon("averageDamage",battles,overlay.selectedPlayer!),ModText.Get("damage.perHit"));
             var formulas=direct.Select(item=>HitCalculation(item.Hit)).Distinct().ToList();
             if(formulas.Count==1 && formulas[0].Length>0)
                 Text(group,ModText.Get("damage.formula")+formulas[0]);
@@ -338,7 +280,7 @@ internal sealed partial class ContributionPage
             var icon=UtilityMetricIcon("damage",battles,overlay.selectedPlayer!);
             ReportMetricFormula.Add(group,"PlayDamageFormula",
                 direct.Count==1?[]:terms.Select(term=>new ReportMetricFormula.Term(icon,term)).ToList(),
-                new(icon,N(damage)),ModText.Get("damage.playDamageFormula",string.Join(" + ",terms),N(damage)));
+                new(icon,N(damage)),ModText.Get("damage.thisPlay"));
             string detailKey="hitDetails:"+overlay.selectedPlayer+":"+id+":"+current.Battle.Id+":"+details.ScopeKey;
             overlay.Section(group,detailKey,ModText.Get("damage.hitDetails"),body=>DrawHitChoices(body,direct),
                 defaultOpen:false,viewState:hitDetailSections,headerRight:HitSummary(direct,showProvided:false)).Name="HitDetailsFold";
@@ -379,12 +321,13 @@ internal sealed partial class ContributionPage
     private void DrawHit(VBoxContainer group,List<BattleReport> battles,BattleReport selectedBattle,HitReport h,
         string id,DeckContributions? focused,string selectedName,List<Contribution>? shares=null,decimal chargeDamage=0)
     {
-        string location=CardEventGroups.Join(battles.Count>1?BattleLabel(selectedBattle):"",
-            EnemyVitalsText.ForHit(selectedBattle,h));
+        string location=EnemyVitalsText.ForHit(selectedBattle,h);
         if(h.Contributions.Any(p=>p.PlayerId==overlay.selectedPlayer && CardBreakdown.CardSource(selectedBattle,p.PlayerId,p.Source)==id) &&
             h.Source.Length>0 && CardBreakdown.CardSource(selectedBattle,h.PlayerId,h.Source)!=id)
             location=CardEventGroups.Join(location,Display(battles,h.PlayerId,h.Source));
-        if(location.Length>0)Text(group,location,true);
+        if(location.Length>0)
+            new ReportDetailRow(group,location,null,hint:CardEventGroups.Join(BattleLabel(selectedBattle),
+                h.Round is int round?GameLabels.Turn(round):ModText.Get("damage.unknownRound")));
         if(h.OrbActivationId>0 && OrbHistory.Activation(selectedBattle,h.OrbActivationId) is {} activation &&
             selectedBattle.Orbs.Find(o=>o.Id==activation.OrbId) is {} orb)
         {
@@ -404,8 +347,6 @@ internal sealed partial class ContributionPage
         bool throughTrigger=h.Trigger==id && (focused==null?
             CardBreakdown.CardSource(selectedBattle,h.PlayerId,h.Source)!=id:
             focused.Triggered.ContainsKey((selectedBattle,h)) && !focused.Row.DamageDetails.Any(d=>d.Battle==selectedBattle && d.Hit==h));
-        Text(group, ModText.Get("damage.rawDamage") + (throughTrigger ? ModText.Get("damage.0ThisCard") :
-            h.Raw.HasValue ? N(h.Raw.Value) : "—"));
         var modifierNames = h.Steps.Select(s => EffectName(s.Source) + " " +
             (s.Operation == "min" ? ModText.Get("damage.cap") : s.Operation) + N(s.Value)).ToList();
         if (modifierNames.Count == 0)
@@ -413,41 +354,42 @@ internal sealed partial class ContributionPage
         if (throughTrigger && h.Source.Length > 0) modifierNames.Add(Display(battles, h.PlayerId, h.Source)+
             (h.Raw.HasValue ? " "+N(h.Raw.Value) : ""));
         if(h.AttributionStatus is "unresolved" or "limit")modifierNames.Add(ModText.Get("damage.breakdownUnavailable"));
-        Text(group, ModText.Get("damage.modifiers") + (modifierNames.Count > 0 ? string.Join("  ", modifierNames) :
-            h.Raw.HasValue && h.Modified==h.Raw ? GameLabels.NativeTerm("gameplay_ui", "CARD_TYPE.NONE") : "—"));
         string formula = HitCalculation(h);
         decimal provided = focused?.Bonuses.GetValueOrDefault((selectedBattle,h)) ?? h.Contributions.Where(p=>p.PlayerId==overlay.selectedPlayer &&
             CardBreakdown.CardSource(selectedBattle,p.PlayerId,p.Source)==id).Sum(p=>p.Amount);
         if(throughTrigger && h.Steps.Count==0 && h.Raw.HasValue)
             formula="0 + "+Display(battles,h.PlayerId,h.Source)+" "+N(h.Raw.Value)+" = "+N(h.Modified??h.Raw.Value);
-        if(formula.Length>0)Text(group,ModText.Get("damage.formula")+formula);
-        var outcome=DrawHitOutcome(group,h,battles);
+        string basis=ModText.Get("damage.rawDamage")+(throughTrigger?ModText.Get("damage.0ThisCard"):
+            h.Raw is {} raw?N(raw):"—");
+        if(modifierNames.Count>0)basis+="\n"+ModText.Get("damage.modifiers")+string.Join("  ",modifierNames);
+        if(formula.Length>0)
+            ReportHints.Set(Text(group,formula),basis);
+        else if(h.Raw!=null && h.Raw!=h.Blocked+h.HpLoss)
+            Text(group,basis,true);
+        var outcome=DrawHitOutcome(group,h,battles,basis);
         if(provided!=0)
             Text(outcome,ModText.Get("damage.includes")+selectedName+
                 ModText.Get("damage.bonusDamageLabel")+N(provided),true);
     }
 
-    private static VBoxContainer DrawHitOutcome(Container group,HitReport h,List<BattleReport> battles)
+    private static VBoxContainer DrawHitOutcome(Container group,HitReport h,List<BattleReport> battles,string? basis=null)
     {
         var outcome=new VBoxContainer {Name="HitOutcome"};
         outcome.AddThemeConstantOverride("separation",2);
         group.AddChild(outcome);
         string actual=N(h.Blocked+h.HpLoss);
-        var total=ReportMetricBadge.Add(outcome,"ActualDamage",UtilityMetricIcon("damage",battles,h.PlayerId),
-            actual,24,ModText.Get("damage.damageDealt")+actual);
-        total.AddThemeColorOverride("font_color",ReportPalette.Accent);
         var split=new HFlowContainer {Name="HitSplit"};
-        split.AddThemeConstantOverride("h_separation",16);
+        split.AddThemeConstantOverride("h_separation",10);
         outcome.AddChild(split);
-        OverviewPage.GameStat(split,"BlockedDamage",ReportIcons.Metric("blockAbsorbed"),BlockAbsorbed(h.Blocked));
-        OverviewPage.GameStat(split,"HpLoss",ReportIcons.Health("loss"),HealthLost(h.HpLoss));
+        CardDetails.AddMetricBadges(split,[("damage",MetricName("damage"),actual)],battles,h.PlayerId,
+            nodeName:"ActualDamage",explanation:basis);
+        if(h.Blocked>0 || h.HpLoss>0)split.AddChild(HudRankings.HudText("→",20));
+        if(h.Blocked>0)
+            CardDetails.AddMetricBadges(split,[("blockAbsorbed",GameLabels.BlockAbsorbed,N(h.Blocked))],battles,h.PlayerId,nodeName:"BlockedDamage");
+        if(h.HpLoss>0)
+            CardDetails.AddMetricBadges(split,[("loss",ModText.Get("damage.hpLost").Trim(),"−"+N(h.HpLoss))],battles,h.PlayerId,nodeName:"HpLoss");
         return outcome;
     }
-
-    private static string BlockAbsorbed(decimal amount) =>
-        GameLabels.BlockAbsorbed+" "+N(amount);
-    private static string HealthLost(decimal amount) => ModText.Get("damage.hpLost")+N(amount);
-    internal static string HitSplit(HitReport hit) => BlockAbsorbed(hit.Blocked)+"  +  "+HealthLost(hit.HpLoss);
 
     internal static string HitCalculation(HitReport hit)
     {
@@ -455,7 +397,12 @@ internal sealed partial class ContributionPage
             return hit.Raw.HasValue && hit.Modified==hit.Raw?"":hit.Formula;
         string formula=N(hit.Raw.Value);
         foreach(var step in hit.Steps)
-            formula=step.Operation=="min"?"min("+formula+", "+N(step.Value)+")":"("+formula+" "+step.Operation+" "+N(step.Value)+")";
+            formula=step.Operation switch
+            {
+                "min"=>"min("+formula+", "+N(step.Value)+")",
+                "+" when step.Value<0=>"("+formula+" − "+N(-step.Value)+")",
+                _=>"("+formula+" "+step.Operation+" "+N(step.Value)+")"
+            };
         return formula+(hit.Modified.HasValue?" = "+N(hit.Modified.Value):"");
     }
 
@@ -466,8 +413,7 @@ internal sealed partial class ContributionPage
         var view = StatusPayoutView.For(battle,hit,overlay.selectedPlayer!,card,
             shares!=null?p=>shares.Contains(p):focus!=null?p=>StatusPayoutView.Matches(battle,hit,p,overlay.selectedPlayer!,card,focus):null);
         if (view == null) return false;
-        bool doom = hit.Source.EndsWith("DOOM_POWER",StringComparison.OrdinalIgnoreCase) ||
-                    hit.Source.Equals("DOOM",StringComparison.OrdinalIgnoreCase);
+        bool doom=EffectMetrics.IsDoom(hit.Source);
         string eventName = doom ? GameLabels.DoomExecution : Display(battles,hit.PlayerId,hit.Source);
         string raw = doom ? N(hit.HpLoss) + ModText.Get("damage.hpAtExecution") :
             hit.Raw.HasValue ? N(hit.Raw.Value) : "—";

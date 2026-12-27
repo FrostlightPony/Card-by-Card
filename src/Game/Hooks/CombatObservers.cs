@@ -223,7 +223,11 @@ public static partial class GameCapture
                 played.Card = DeckCapture.SnapshotCard(deckCard ?? play.Card);
                 if(!recovering && play.IsFirstInSeries)
                     CardCapture.RecordRetainedPlay(played);
-                if(!recovering)Observe(()=>CardCapture.RecordAutoPlay(play,played));
+                if(!recovering)
+                {
+                    Observe(()=>RuleContributionCapture.AttachPayment(play,played));
+                    Observe(()=>CardCapture.RecordAutoPlay(play,played));
+                }
                 foreach(var tag in play.Card.Tags)
                 {
                     string? melody=tag.ToString() switch {"Cho"=>"melodyCho","Wah"=>"melodyWah","Ki"=>"melodyKi",_=>null};
@@ -272,6 +276,29 @@ public static partial class GameCapture
         ModRuntime.Touch();
     }
 
+    // A native monster move can call AddToCombatAndPreview with no creator
+    // and no PlayerChoiceContext. Scope just this fallback to the async move.
+    private static readonly AsyncLocal<MonsterModel?> MovingMonster=new();
+
+    [HarmonyPatch(typeof(MonsterModel),nameof(MonsterModel.PerformMove))]
+    private static class GeneratingMonster
+    {
+        private static void Prefix(MonsterModel __instance,out MonsterModel? __state)
+        {
+            __state=MovingMonster.Value;
+            MovingMonster.Value=__instance;
+        }
+        private static void Finalizer(MonsterModel? __state)=>MovingMonster.Value=__state;
+    }
+
+    internal static AbstractModel? EffectSource(Player? creator=null) =>
+        Frame?.Model ?? (creator==null && MovingMonster.Value is {IsPerformingMove:true} monster &&
+            ReferenceEquals(monster.Creature?.CombatState,state) ? monster : null);
+
+    internal static bool EnemySource(AbstractModel? source) =>
+        source is MonsterModel || source is PowerModel power &&
+        (power.Owner?.Side==CombatSide.Enemy || power.Applier?.Side==CombatSide.Enemy);
+
     private static void ReadGenerated(CardGeneratedEntry entry)
     {
         if (DeckCapture.TransformOriginals.TryGetValue(entry.Card,out _)) return;
@@ -280,22 +307,24 @@ public static partial class GameCapture
             Current!.Report.CardChanges.Remove(fallback);
             CardCapture.UnclassifiedDeliveries.Remove(entry.Card);
         }
-        AbstractModel? source = Frame?.Model;
+        var source=EffectSource(entry.Creator);
         var player = Owner(source) ?? entry.Creator;
-        bool enemy=source is MonsterModel || source is PowerModel power &&
-            (power.Owner?.Side==CombatSide.Enemy || power.Applier?.Side==CombatSide.Enemy);
+        bool enemy=EnemySource(source);
+        var recipient=entry.Card.Owner;
         var trigger = Trigger();
         string sourceId=source==null?"UNKNOWN":enemy || player==null?SourceId(source):Register(player,source);
         Current!.RecordGenerated(enemy || player==null?"":PlayerId(player),sourceId,
-            trigger==null?"":Register(trigger.Owner,trigger),Register(entry.Card.Owner,entry.Card));
+            trigger==null?"":Register(trigger.Owner,trigger),Register(recipient,entry.Card));
         var generated = Current.Report.GeneratedCards[^1];
         generated.CreatedByEnemy=enemy;
-        generated.RecipientId = PlayerId(entry.Card.Owner);
+        if(recipient==null)return;
+        generated.RecipientId = PlayerId(recipient);
         if(entry.Card.RunState!=null)DeckCapture.RunCardIds.GetValue(entry.Card,DeckCapture.NewIdentity);
         generated.Card = DeckCapture.SnapshotCard(entry.Card);
         generated.InstanceId = Instance(entry.Card);
         generated.PlayId = source is CardModel ? SourcePlay(source) : PlayId(trigger);
         DeckCapture.WatchGenerated(entry.Card,generated);
+        CardCapture.AddingGenerated.Value?.Created.Add(entry.Card);
         CardCapture.PrepareGeneratedCost(entry.Card);
     }
 
@@ -402,10 +431,17 @@ public static partial class GameCapture
         string sourceId = player!=null || enemyEffect && source is PowerModel
             ? Register(player,source) : (source==null?"":SourceId(source));
         if (sourceId.Length == 0) sourceId = dealer?.PetOwner != null ? "PET" : "UNKNOWN";
+        var input=pass?.CardInput;
+        if(input?.Amount!=calc?.Raw)input=null;
         var record = Current!.RecordHit(player == null ? "" : PlayerId(player), EnemyId(enemy), sourceId, triggerId,
             result.BlockedDamage, result.UnblockedDamage, calc?.Raw, calc?.Modified, calc?.Formula ?? "",
             calc?.Complete == true ? calc.Modifiers : null, calc?.Cap, calc?.AvailableFor(result), triggerOwner,
-            source is CardModel sourceCard?PlayId(sourceCard,pass?.Play):"",triggerPlay);
+            source is CardModel sourceCard?PlayId(sourceCard,pass?.Play):"",triggerPlay,input?.Growth);
+        if(input is {Primary:true})
+        {
+            record.CardDamageBase=input.Amount-(input.Growth?.Additive??0);
+            record.GrowthSteps=input.Steps;
+        }
         record.EnemyEffect=enemyEffect;
         record.Round??=state?.RoundNumber;
         record.OrbActivationId=OrbCapture.CurrentOrbActivation(pass?.Source??source)?.Id??0;

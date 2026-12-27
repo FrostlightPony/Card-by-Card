@@ -17,6 +17,7 @@ internal static class ReportPlayerBadge
             if(width<=180)return;
             label.CustomMinimumSize=new Vector2(180,0);
             label.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis;
+            ReportHints.WhenClipped(badge,label);
         };
         return badge;
     }
@@ -51,7 +52,7 @@ internal static class ReportPlayerBadge
             pick.AddThemeColorOverride("icon_pressed_color",ReportPalette.AvatarTint);
             pick.AddThemeColorOverride("icon_hover_pressed_color",ReportPalette.AvatarTint);
         }
-        ReportHints.Set(pick,caption);
+        ReportHints.WhenClipped(pick);
         return pick;
     }
 }

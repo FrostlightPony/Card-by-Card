@@ -2,8 +2,15 @@ param([string]$GameDir = "${env:ProgramFiles(x86)}\Steam\steamapps\common\Slay t
     [string]$OutputDir = (Join-Path $PSScriptRoot 'dist/CombatStatistics'))
 $ErrorActionPreference = 'Stop'
 $lib = Join-Path $GameDir 'data_sts2_windows_x86_64'
-$version = Get-Content -Raw -LiteralPath (Join-Path $GameDir 'release_info.json') | ConvertFrom-Json
-if ($version.version -ne 'v0.113.1') { Write-Warning "Target is v0.113.1. Installed version: $($version.version)" }
+$release = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $GameDir 'release_info.json') | ConvertFrom-Json
+$manifestPath = Join-Path $PSScriptRoot 'CombatStatistics.json'
+$manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
+Write-Host "Building against Slay the Spire 2 $($release.version)"
+$gameVersion = $null
+if ($manifest.min_game_version -and [version]::TryParse(($release.version -replace '^v',''), [ref]$gameVersion) -and
+    $gameVersion -lt [version]($manifest.min_game_version -replace '^v','')) {
+    Write-Warning "Game version $($release.version) is below the minimum $($manifest.min_game_version) declared in CombatStatistics.json."
+}
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 if ((Get-Command dotnet -ErrorAction SilentlyContinue) -and (& dotnet --list-sdks | Where-Object { $_ -match '^(9|[1-9][0-9])\.' })) {
@@ -36,6 +43,6 @@ if ((Get-Command dotnet -ErrorAction SilentlyContinue) -and (& dotnet --list-sdk
     } finally { Remove-Item -LiteralPath $response }
 }
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
-Copy-Item -LiteralPath "$PSScriptRoot/CombatStatistics.json" -Destination $out -Force
+Copy-Item -LiteralPath $manifestPath -Destination $out -Force
 Copy-Item -LiteralPath "$PSScriptRoot/assets/fonts/OFL.txt","$PSScriptRoot/assets/fonts/Courgette-OFL.txt" -Destination $out -Force
 Write-Host "Built $out"

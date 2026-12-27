@@ -357,7 +357,6 @@ internal sealed partial class AccoladesPage(CombatReportOverlay overlay)
         bool stack=overlay.ReportWidth<900;
         link.AddTitle(name,icon,iconSize:new(44,36),belowTitle:stack?badges:null);
         if(!stack)link.Content.AddChild(badges);
-        ReportHints.Set(link.Action,name);
         Button? history=null;
         foreach(var award in awards)
         {

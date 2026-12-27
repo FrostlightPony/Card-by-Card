@@ -54,58 +54,57 @@ internal sealed partial class ContributionPage
     internal void DrawSourceTrend(VBoxContainer host,List<BattleReport> battles,ContributionSource source,
         Page? category=null,SourceDetails.Selection? selection=null,ILookup<string,(RouteNavigation.RouteStop Stop,StatEntry Entry)>? roomEffects=null,
         FollowTrend? follow=null,ISet<string>? delegated=null,Action<string>? showSeries=null,
-        Action<string,BattleReport?>? relicFocus=null)
+        Action<string,BattleReport?>? relicFocus=null,SourcePlot? plot=null,string? sectionKey=null,Action<DoomTimeline?>? attribution=null)
     {
-        var samples=follow?.Report.Samples()??ContributionTrend.ReadSource(battles,source.Source,source.Card,source.Effects);
-        if(category==Page.Block && follow==null && source.Block.HasTotal)
+        if(plot!=null && plot.Category!=category)return;
+        var trends=plot?.Host;
+        var samples=plot?.Samples??follow?.Report.Samples()??ContributionTrend.ReadSource(battles,source.Source,source.Card,source.Effects);
+        if(plot==null && category==Page.Block && follow==null && source.Block.HasTotal)
             samples.AddRange(BlockContribution.Trend(source.Source,source.Effects));
         (int Floor,int Room)? acquired=null;
         bool InRange(int floor,int room)=>acquired is not {} start || (floor,room).CompareTo(start)>=0;
-        if(source.Source.Id.StartsWith("RELIC.",StringComparison.Ordinal))
+        var relic=source.Card==null?RelicProjection.RangeId(battles,source.Source.Owner,source.Source.Id):null;
+        if(relic!=null)
         {
-            acquired=RelicProjection.FirstCombatPosition(source.Source.Owner,source.Source.Id,overlay.History.viewedRoute??ModRuntime.Route,
+            acquired=RelicProjection.FirstCombatPosition(source.Source.Owner,relic,overlay.History.viewedRoute??ModRuntime.Route,
                 (overlay.History.viewedArchive?.Battles??ModRuntime.History).Concat(battles),samples.Select(s=>s.Battle));
-            battles=battles.Where(b=>InRange(b.Floor,b.RouteRoomIndex??0)).ToList();
+            var observed=samples.Select(s=>s.Battle).ToHashSet();
+            battles=battles.Where(b=>InRange(b.Floor,b.RouteRoomIndex??0) &&
+                (RelicProjection.Held(b,source.Source.Owner,relic)!=null || observed.Contains(b))).ToList();
         }
-        var metrics=follow?.Options.Select(o=>o.Key).ToList()??samples.Select(s=>s.Metric).Concat(source.Totals.Keys).Concat(roomEffects?.Select(g=>g.Key)??[])
-            .Where(m=>(category==null || MetricPage(m)==category) && delegated?.Contains(m)!=true)
-            .Distinct().OrderBy(m=>m=="relicFlashes").ToList();
-        if(follow==null && metrics.Contains(ContributionTrend.TotalDamage))
-        {
-            // Keep one choice if the only breakdown would repeat the whole curve.
-            var indirect=ContributionTrend.IndirectDamage;
-            bool direct=samples.Any(s=>s.Metric=="damage" && s.Amount>0);
-            bool separate=samples.Any(s=>s.Metric==indirect && s.Amount>0);
-            if(!direct || !separate)metrics.Remove("damage");
-            if(!direct)metrics.Remove(indirect);
-            if(!samples.Any(s=>s.Metric=="bonus"))metrics.Remove("bonus");
-            var parts=metrics.Where(m=>GeneratedOutcomes.OriginalMetric(m)=="damage" ||
-                m is "triggeredDamage" or OrbProjection.Damage).ToList();
-            if(parts.Count==1 && samples.Where(s=>s.Metric==parts[0]).Sum(s=>s.Amount)==
-                samples.Where(s=>s.Metric==indirect).Sum(s=>s.Amount))metrics.Remove(parts[0]);
-        }
-        if(category==Page.Block)
-            metrics=metrics.OrderBy(m=>(GeneratedOutcomes.OriginalMetric(m)??m) switch
-                {BlockContribution.Total=>0,"blockGained"=>1,"blockAbsorbed"=>2,_=>3}).ToList();
+        var preset=plot?.Options??follow?.Options;
+        var metrics=preset?.Select(o=>o.Key).ToList()??SourceMetrics(source,samples,category,delegated,roomEffects?.Select(g=>g.Key));
         if(metrics.Count==0)return;
         string key=source.Source+":"+category+":"+overlay.scope;
-        string filter=category==Page.Block && overlay.page==Page.Block?blockSort:
-            category==Page.Utility && overlay.page==Page.Utility?effectFilter:"";
+        string filter=category==overlay.page || trends!=null && overlay.page==Page.Contributions
+            ?RankedMetric(RankingKey(overlay.page)):"";
+        if(filter=="damage")filter="";
         if(filter=="blockGained" && !metrics.Contains(filter) && metrics.Contains("blockBonus"))filter="blockBonus";
         if(filter=="blockAbsorbed" && !metrics.Contains(filter) && metrics.Contains("blockBonusAbsorbed"))filter="blockBonusAbsorbed";
         bool filtered=filter.Length>0 && metrics.Contains(filter);
-        var state=follow?.State??TrendState(filtered?key+":"+filter:key);
+        var state=plot?.State??follow?.State??TrendState(filtered?key+":"+filter:key);
         if(filtered && state.Metric.Length==0)state.Metric=filter;
         if(relicFocus!=null && state.Metric.Length==0 && metrics.Contains("bonus") &&
             source.Totals.GetValueOrDefault("bonus")>0)state.Metric="bonus";
-        var sourceIcon=UtilityArt(battles,source.Source);
-        var options=follow?.Options??metrics.Select(m=>SourceMetricChoice(m,battles,source.Source,sourceIcon)).ToList();
+        if(trends!=null && battles.Count>1 && follow==null)
+        {
+            if(state.Axis!="rounds" && selection?.Battle is {} picked)state.SelectedFight=picked.Id;
+            if(!battles.Any(b=>b.Id==state.SelectedFight))
+            {
+                var observed=samples.Where(s=>s.Round>0 && s.Amount!=0).Select(s=>s.Battle).ToHashSet();
+                state.SelectedFight=battles.FirstOrDefault(observed.Contains)?.Id??"";
+            }
+        }
+        var group=plot?.Group;
+        var sourceIcon=group==null?UtilityArt(battles,source.Source):RecordedCardArt(group.Cards[0].Row,source.Source.Id);
+        var options=preset??metrics.Select(m=>SourceMetricChoice(m,battles,source.Source,sourceIcon)).ToList();
         // Keep battle identity in the key: two encounters on the same floor are distinct.
         var dimensions=new List<ReportChart.Choice>();
         if(overlay.Route.AggregateRange || battles.Count>1 || (roomEffects!=null || follow!=null) && battles.Count>0)dimensions.Add(new("rooms",ModText.Get("chart.rooms"),ReportIcons.Metric("rooms")));
         foreach(var battle in battles)
-            dimensions.Add(new(battle.Id,battles.Count==1?ModText.Get("chart.rounds"):BattleLabel(battle),
-                ReportIcons.Metric("rounds"),IsRoundAxis:true));
+            dimensions.Add(new(battle.Id,battles.Count==1?ModText.Get("chart.rounds"):
+                trends==null?BattleLabel(battle):GameLabels.Floor(battle.Floor),
+                ReportIcons.Metric("rounds"),IsRoundAxis:true,MenuLabel:ModText.Get("chart.rounds"),Hint:BattleLabel(battle)));
         if(!overlay.Route.AggregateRange && battles.Count==1 && dimensions[0].Key=="rooms")
         {
             var rooms=dimensions[0];
@@ -126,9 +125,18 @@ internal sealed partial class ContributionPage
         }
         var targets=new Dictionary<string,(BattleReport Battle,int? Round)>();
         string shown="",axis="";
+        var doom=metrics.Contains(ContributionTrend.TotalDamage)?new DoomChart(state,()=>overlay.refreshRequested=true):null;
+        DoomTimeline? timeline=null;
+        string? saving=null;
+        string FormatAmount(decimal value)=>saving!=null && value<0?UtilityAmount(saving,-value):N(value);
+        int? FightTurns(BattleReport battle)=>source.Family is {} family?FamilyTurns(battles,family,battle):
+            relic!=null?RelicProjection.HeldTurns([battle],source.Source.Owner,relic):
+            overlay.ChartTurns(battle,source.Source.Owner,source.Card?.Row);
         ChartData Query(string metric,string dimension)
         {
             shown=metric;axis=dimension;
+            var series=follow?.Report.Metrics.FirstOrDefault(s=>s.Key==metric);
+            saving=series?.Metric is "upgradeEnergy" or "upgradeStars"?FollowIcon(series.Metric):null;
             targets.Clear();
             if(dimension=="floors" && roomEffects!=null)
             {
@@ -138,45 +146,53 @@ internal sealed partial class ContributionPage
                     .Select(f=>new ChartPoint(f.ToString(),RouteNavigation.FloorText(f),entries[f].Sum(e=>e.Entry.Amount)+combat[f].Sum(s=>s.Amount),
                         string.Join("  ",entries[f].Select(e=>RouteNavigation.RoomTitle(e.Stop)).Distinct()))).ToList());
             }
-            string? doom=ContributionTrend.DoomSeries(metric,samples.Select(s=>s.Metric));
-            bool paired=doom!=null;
-            var series=follow?.Report.Metrics.Single(s=>s.Key==metric);
+            if(doom!=null && metric is ContributionTrend.TotalDamage or ContributionTrend.IndirectDamage)
+            {
+                timeline??=group!=null?DoomTimeline.ForSources(battles,source.Source,group.Cards,source.Effects):
+                    DoomTimeline.ForSource(battles,source.Source,source.Card,source.Effects);
+                doom.Select(timeline,battles.Where(b=>dimension=="rooms" || b.Id==dimension),dimension!="rooms");
+            }
+            bool paired=doom?.Active==true;
             bool rate=overlay.UseChartTurnRates(dimension,series?.Metric=="gain"?"damage":series?.Metric??metric);
             var points=new List<ChartPoint>();
             string note="";
             foreach(var battle in battles.Where(b=>dimension=="rooms" || b.Id==dimension))
             {
                 var rows=samples.Where(s=>s.Battle==battle && s.Metric==metric).ToList();
-                var layers=samples.Where(s=>s.Battle==battle && s.Metric==doom).ToList();
+                // Plot the signed payment change without changing the amount saved in the report.
+                if(saving!=null)rows=rows.Select(s=>s with {Amount=-s.Amount}).ToList();
+                var layers=paired?timeline![battle].Layers:[];
                 bool unknown=rows.Any(s=>s.Round is null or <=0);
                 if(dimension=="rooms")
                 {
                     targets[battle.Id]=(battle,null);
-                    var turns=rate?overlay.ChartTurns(battle,source.Source.Owner,source.Card?.Row):null;
+                    var turns=rate?FightTurns(battle):null;
                     bool recorded=battle.Rounds is {Count:>0} && (paired || rate && turns>0 && !battle.JoinedMidCombat);
                     decimal? amount=rows.Count>0?rows.Sum(s=>s.Amount):series==null && recorded?0:null;
-                    points.Add(new(battle.Id,GameLabels.Floor(battle.Floor),amount,BattleLabel(battle),
-                        paired?layers.Sum(s=>s.Amount):null,turns));
+                    points.Add(new(battle.Id,trends==null?GameLabels.Floor(battle.Floor):N(battle.Floor),amount,BattleLabel(battle),
+                        doom?.Value(battle,null),turns));
                     continue;
                 }
                 bool stacks=EffectMetrics.IsAppliedStacks(metric);
-                if(stacks || paired)note=UnknownStackNote(paired?EffectMetrics.DoomStacks:metric,paired?layers:rows);
+                if(stacks || doom?.Stacks==true)note=UnknownStackNote(paired?EffectMetrics.DoomStacks:metric,paired?layers:rows);
                 if(unknown && !stacks)
                 {
                     string omitted=ModText.Get("chart.unknownAmount",options.First(m=>m.Key==metric).Name,
-                        N(rows.Where(s=>s.Round is null or <=0).Sum(s=>s.Amount)));
+                        FormatAmount(rows.Where(s=>s.Round is null or <=0).Sum(s=>s.Amount)));
                     note=note.Length==0?omitted:omitted+"\n"+note;
                 }
                 var rounds=(battle.Rounds?.Select(r=>r.Number)??[]).Concat(battle.Plays.Where(p=>p.Round>0).Select(p=>p.Round!.Value))
+                    .Concat(doom?.ByApplication?[battle].Applied.Keys.AsEnumerable()??[])
                     .Concat(layers.Where(s=>s.Round>0).Select(s=>s.Round!.Value)).Concat(rows.Where(s=>s.Round>0).Select(s=>s.Round!.Value)).Where(r=>r>0).Distinct().Order().ToList();
                 foreach(int round in rounds)
                 {
                     string pointKey=battle.Id+":"+round;
                     targets[pointKey]=(battle,round);
                     bool recorded=battle.Rounds?.Any(r=>r.Number==round && !r.Partial)==true;
-                    decimal? value=ContributionTrend.RoundAmount(rows,round,recorded && series==null);
+                    var delta=doom?.ByApplication?[battle].Shift(round)??0;
+                    decimal? value=ContributionTrend.RoundAmount(rows,round,recorded && series==null,delta);
                     points.Add(new(pointKey,round.ToString(),value,GameLabels.Turn(round)+"  "+BattleLabel(battle),
-                        paired?ContributionTrend.RoundAmount(layers,round,recorded):null));
+                        doom?.Value(battle,round)));
                 }
             }
             if(rate && overlay.rateRangeIncomplete)
@@ -187,9 +203,18 @@ internal sealed partial class ContributionPage
                 points=points.Zip(battles,(point,battle)=>(Floor:battle.Floor,Point:point))
                     .Concat(missing).OrderBy(row=>row.Floor).Select(row=>row.Point).ToList();
             }
-            return new(points,doom!=null?UtilityMetricName(doom,battles,source.Source):null,note,rate);
+            return new(points,doom?.Name,note,rate,FitLabels:trends!=null);
         }
-        void AxisChanged(){selection?.Reset();overlay.refreshRequested=true;}
+        void AxisChanged()
+        {
+            selection?.Reset();
+            if(trends!=null && selection!=null && battles.Count>1 && battles.Find(b=>b.Id==axis) is {} fight)
+            {
+                selection.Battle=fight;
+                selection.Requested=true;
+            }
+            overlay.refreshRequested=true;
+        }
         ChartPanel? relicChart=null;
         void ShowRelic()
         {
@@ -199,9 +224,19 @@ internal sealed partial class ContributionPage
             relicChart.Canvas.QueueRedraw();
             relicFocus(shown,selected);
         }
-        var chart=ReportChart.Create(options,dimensions.Count>0?dimensions:justFloors,Query,N,state,
-            roomEffects==null && follow==null?null:Axes,turnRates:overlay.preferences.ShowTurnRates,axesChanged:relicFocus!=null?ShowRelic:follow?.Changed ?? (showSeries==null?null:AxisChanged));
-        host.AddChild(chart);
+        bool trackSelection=showSeries!=null || trends!=null;
+        var chart=ReportChart.Create(options,dimensions.Count>0?dimensions:justFloors,Query,FormatAmount,state,
+            roomEffects==null && follow==null?null:Axes,turnRates:overlay.preferences.ShowTurnRates,
+            axesChanged:relicFocus!=null?ShowRelic:follow?.Changed ?? (trackSelection?AxisChanged:null),
+            tabs:trends!=null && follow==null && dimensions.Count>1,metricInSidebar:trends!=null,fitColumn:trends!=null,doom:doom);
+        if(trends!=null)
+        {
+            var heading=options.Count==1?options[0]:new ReportChart.Choice("",ContributionName(battles,source),
+                source.Card==null?sourceIcon:RecordedCardArt(source.Card.Row,source.Source.Id));
+            ReportChart.AddHeading(chart,"SourcePlot"+category,heading);
+            chart.SizeFlagsVertical=Control.SizeFlags.ShrinkBegin;
+        }
+        (trends??host).AddChild(chart);
         if(follow!=null)
         {
             chart.Name="FollowUpTrend";
@@ -227,11 +262,24 @@ internal sealed partial class ContributionPage
         }
         if(selection==null || category==null)return;
         showSeries?.Invoke(shown);
+        attribution?.Invoke(doom?.ByApplication);
+        if(trends!=null)
+        {
+            var fight=axis=="rooms"?selection.Battle:battles.Find(b=>b.Id==axis);
+            int? round=axis!="rooms" && selection.Battle==fight && !selection.AllRounds?selection.Round:null;
+            bool rate=round==null && overlay.UseChartTurnRates("rooms",shown);
+            int? turns=!rate?null:fight==null?ContributionRate(battles,source).Turns:FightTurns(fight);
+            DrawSourceSummary(trends,battles,source,fight,round,samples,shown,turns,rate,doom?.ByApplication);
+            if(group!=null)DrawFamilyRows(host,battles,source,group,fight,round,options.First(m=>m.Key==shown),
+                turns,rate,doom?.ByApplication);
+            if(fight!=null && round is int selected)doom?.ShowTrace(trends,fight,selected,source.Source.Owner);
+        }
         chart.Canvas.PointSelected+=point=>
         {
             if(!targets.TryGetValue(point.Key,out var target))return;
-            playDetailFolds[PlayDetailKey(source,category.Value)]=true;
-            if(showSeries!=null && selection.Battle==target.Battle && selection.Round==target.Round)
+            if(sectionKey!=null)sourceFolds[sectionKey]=true;
+            if(group==null)playDetailFolds[PlayDetailKey(source,category.Value)]=true;
+            if(trackSelection && selection.Battle==target.Battle && selection.Round==target.Round)
             {
                 AxisChanged();
                 return;

@@ -65,10 +65,11 @@ internal sealed partial class HudRankings
         return padding;
     }
 
-    private void OpenMiniPlayer(BattleReport? battle,string id)
+    private void OpenMiniPlayer(BattleReport? battle,string id,bool run)
     {
-        if(battle==null || !ReferenceEquals(battle,CurrentOrLastBattle()) || !battle.Players.Any(p=>p.Id==id))return;
-        overlay.History.ReturnFromHistory(Page.Overview,id);
+        if(battle==null || !ReferenceEquals(battle,CurrentOrLastBattle()))return;
+        if(!battle.Players.Any(p=>p.Id==id) && !(run && ModRuntime.History.Any(b=>b.Completed && b.Players.Any(p=>p.Id==id))))return;
+        overlay.History.ReturnFromHistory(Page.Overview,id,run);
         overlay.SetOpen(true);
     }
 

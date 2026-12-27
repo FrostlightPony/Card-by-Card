@@ -16,13 +16,35 @@ internal static class NumberedDetails
     }
 
     internal static void Draw<T>(VBoxContainer host,IReadOnlyList<T> items,int selected,
-        Action<VBoxContainer,T> draw,Func<T,string>? hint=null,Action<T>? select=null)
+        Action<VBoxContainer,T> draw,Func<T,string>? hint=null,Action<T>? select=null,string? sequenceLabel=null)
     {
         if(items.Count==0)return;
         int current=Math.Clamp(selected,0,items.Count-1);
         if(items.Count==1)
         {
             draw(host,items[0]);
+            return;
+        }
+        if(sequenceLabel!=null || items.Count>ReportPages.PageSize)
+        {
+            var controls=new VBoxContainer();
+            var result=new VBoxContainer();
+            host.AddChild(controls);
+            host.AddChild(result);
+            void Show(int index)
+            {
+                HudRankings.ClearHudRows(controls);
+                HudRankings.ClearHudRows(result);
+                var line=ReportPages.Sequence("NumberedChoices",index,items.Count,i=>
+                {
+                    select?.Invoke(items[i]);
+                    Show(i);
+                },caption:sequenceLabel);
+                controls.AddChild(line);
+                if(hint!=null)ReportHints.Set(line,hint(items[index]));
+                draw(result,items[index]);
+            }
+            Show(current);
             return;
         }
         var buttons=new List<Button>();
@@ -33,7 +55,7 @@ internal static class NumberedDetails
         for(int i=0;i<items.Count;i++)
         {
             int index=i;
-            var button=CombatReportOverlay.ActionButton("#"+(i+1),()=>Pick(index));
+            var button=CombatReportOverlay.ActionButton((i+1).ToString(),()=>Pick(index));
             button.ClipText=false;
             button.ToggleMode=true;
             button.SetPressedNoSignal(i==current);

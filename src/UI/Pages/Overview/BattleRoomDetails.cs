@@ -36,14 +36,14 @@ internal sealed partial class OverviewPage
     private bool EqualOverviewColumns=>overlay.ReportWidth<1180;
 
     internal (VBoxContainer First,VBoxContainer Second,VBoxContainer? Chart) OverviewColumns(VBoxContainer host,
-        string name,string firstName,string secondName,string chartName,bool hasChart,bool twoColumns=false)
+        string name,string firstName,string secondName,string chartName,bool hasChart)
     {
         bool wide=SplitOverview;
         overlay.scroll.VerticalScrollMode=wide?ScrollContainer.ScrollMode.Disabled:ScrollContainer.ScrollMode.Auto;
         var layout=ReportColumns.Layout(host,name,wide,24,wide);
         var first=ReportColumns.Column(layout,firstName,1f,wide,out overlay.leftScroll,gapAfter:wide);
-        bool separate=hasChart && overlay.ReportWidth>=(name=="BattleRoomDetails"?1440:1250) && !twoColumns;
-        var second=ReportColumns.Column(layout,secondName,separate || twoColumns || EqualOverviewColumns?1f:2f,wide,out overlay.rightScroll,gapAfter:separate);
+        bool separate=hasChart && overlay.ReportWidth>=1440;
+        var second=ReportColumns.Column(layout,secondName,separate || EqualOverviewColumns?1f:2f,wide,out overlay.rightScroll,gapAfter:separate);
         var chart=separate?ReportColumns.Column(layout,chartName,1f,true,out overlay.chartScroll):hasChart?second:null;
         return(first,second,chart);
     }
@@ -93,7 +93,7 @@ internal sealed partial class OverviewPage
             if(single!=default)rewards.SetMeta("reward_room",single.Battle?.Id??single.Stop!.Id);
             if(single.Battle is {} fight && overlay.selectedPlayer is {} player)
             {
-                var sources=CardHighlight.Available(fight)?LeadingDamage.Read(fight.Entries,player):null;
+                var sources=CardHighlight.Available(fight)?LeadingSources.Read(fight.Entries,player):null;
                 overlay.Section(enemies,"combatSources",ModText.Get("overview.leadingDamageSources"),
                     group=>Detail(()=>DrawLeadingSources(group,null,[fight],player,fight.Entries,sources)),viewState:overlay.Navigation.RoomFolds());
                 if(sources!=null)overlay.CardDetails.DrawCardHighlights(rewardColumn,fight,player,sources);
@@ -133,19 +133,25 @@ internal sealed partial class OverviewPage
         }
     }
 
+    private static IEnumerable<ContributionTrend.Sample> Applications(BattleReport battle,string owner,string? metric=null)=>
+        battle.Entries.Where(e=>e.PlayerId==owner && (metric==null?EffectMetrics.IsAppliedStacks(e.Metric):e.Metric==metric))
+            .SelectMany(e=>ContributionTrend.Applications(battle,new(owner,e.Source,e.PlayId,e.TriggerPlayerId,e.Trigger,e.TriggerPlayId),
+                e.Timing,e.Metric,e.Amount,e.AppliedByRound));
+
     private void DrawRoomTrend(VBoxContainer host,IReadOnlyList<(RouteNavigation.RouteStop? Stop,BattleReport? Battle)> rooms,
         IReadOnlyList<RouteNavigation.RouteStop> floors,string owner,bool aggregate)
     {
-        var battles=rooms.Select(room=>room.Battle).OfType<BattleReport>().ToList();
+        var battles=rooms.Select(room=>room.Battle).OfType<BattleReport>().Distinct().ToList();
         var metrics=new[]{ContributionTrend.TotalDamage,"damage","blockGained","draw"}
             .Select(metric=>overlay.Contribution.SourceMetricChoice(metric,battles,new(owner,""),null)).ToList();
         var indirect=new Dictionary<BattleReport,List<ContributionTrend.Sample>>();
         metrics.Add(new("hp",GameLabels.Health,UiTexture(HeartIcon),IsBalance:true));
         metrics.Add(new("hpLost",ModText.Get("chart.hpLost"),ReportIcons.Health("loss")));
         metrics.Add(new("gold",GameLabels.Gold,UiTexture(GoldIcon),IsBalance:true));
-        var applications=battles.ToDictionary(b=>b,b=>b.Entries.Where(e=>e.PlayerId==owner && EffectMetrics.IsAppliedStacks(e.Metric))
-            .SelectMany(e=>ContributionTrend.Applications(b,new(owner,e.Source,e.PlayId,e.TriggerPlayerId,e.Trigger,e.TriggerPlayId),
-                e.Timing,e.Metric,e.Amount,e.AppliedByRound)).ToLookup(row=>row.Metric));
+        var state=overlay.Contribution.TrendState("roomOverview");
+        var doom=new DoomChart(state,()=>overlay.refreshRequested=true);
+        DoomTimeline? timeline=null;
+        var applications=battles.ToDictionary(b=>b,b=>Applications(b,owner).ToLookup(row=>row.Metric));
         var stackKeys=applications.Values.SelectMany(groups=>groups).Select(group=>group.Key).Distinct().Order().ToList();
         foreach(string key in stackKeys)
             metrics.Add(new(key,MetricName(key),UtilityMetricIcon(key,battles,owner)));
@@ -183,19 +189,36 @@ internal sealed partial class OverviewPage
                 }
                 if(key is not ("damage" or ContributionTrend.TotalDamage))return key=="blockGained"?totals?.Block:totals?.Drawn;
                 if(totals==null)return null;
-                var total=ContributionTrend.WithoutDoom(battle,owner,round,totals.Damage);
-                if(key==ContributionTrend.TotalDamage || total==null)return total;
+                if(key==ContributionTrend.TotalDamage)return totals.Damage+(doom.ByApplication?[battle].Shift(round)??0);
                 if(!indirect.TryGetValue(battle,out var payouts))
                     indirect[battle]=payouts=ContributionTrend.PlayerIndirectDamage(battle,owner);
                 if(round>0 && payouts.Any(s=>s.Round is null or <=0))return null;
-                return Math.Max(0,total.Value-payouts.Where(s=>round==0 || s.Round==round).Sum(s=>s.Amount));
+                return Math.Max(0,totals.Damage-payouts.Where(s=>round==0 || s.Round==round).Sum(s=>s.Amount));
 
             }
-            bool paired=ContributionTrend.DoomSeries(metric,stackKeys)!=null;
+            if(metric==ContributionTrend.TotalDamage)
+            {
+                timeline??=DoomTimeline.ForPlayers(battles,id=>id==owner);
+                doom.Select(timeline,battles,dimension!="rooms");
+            }
+            string? comparison=doom.Name;
+            bool paired=comparison!=null;
+            decimal? Comparison(BattleReport? battle,int round)=>battle!=null && battle.Players.Any(p=>p.Id==owner)
+                ?doom.Value(battle,round==0?null:round):null;
+            if(dimension=="roundMeans")
+            {
+                string name=metrics.First(choice=>choice.Key==metric).Name;
+                string Detail(RoundAverages.Sample sample)=>sample.Count==0?ModText.Get("chart.missing"):
+                    ModText.Get("chart.meanSample",sample.Count,N(sample.Total));
+                var means=RoundAverages.Read(battles,(b,n)=>Value(b,n,metric),
+                    paired?Comparison:null);
+                return new(means.Select(p=>new ChartPoint("",GameLabels.Turn(p.Number),p.Primary.Mean,
+                    paired?name+"  "+Detail(p.Primary)+"\n"+comparison+"  "+Detail(p.Secondary):Detail(p.Primary),
+                    p.Secondary.Mean)).ToList(),paired?ModText.Get("chart.mean",comparison!):null);
+            }
             bool rate=overlay.UseChartTurnRates(dimension,metric);
-            string? comparison=paired?MetricName(EffectMetrics.DoomStacks):null;
             ChartPoint Point(string id,string label,BattleReport? fight,int round,string detail="")=>
-                new(id,label,Value(fight,round,metric),detail,paired?Value(fight,round,EffectMetrics.DoomStacks):null,
+                new(id,label,Value(fight,round,metric),detail,Comparison(fight,round),
                     rate?overlay.ChartTurns(fight,owner):null);
             if(aggregate)
                 return new(rooms.Select(room=>Point(room.Battle?.Id??room.Stop!.Id,
@@ -204,22 +227,25 @@ internal sealed partial class OverviewPage
             var points=fight.Rounds!.OrderBy(round=>round.Number).Select(round=>
                 Point(round.Number.ToString(),GameLabels.Turn(round.Number),fight,round.Number)).ToList();
             if(metric is "hp" or "gold")points.Add(new("latest",ModText.Get(fight.Completed?"roundState.ended":"roundState.currentRound"),Value(fight,0,metric)));
-            string stackMetric=paired?EffectMetrics.DoomStacks:metric;
+            string stackMetric=doom.Stacks?EffectMetrics.DoomStacks:metric;
             return new(points,comparison,ContributionPage.UnknownStackNote(stackMetric,applications[fight][stackMetric]));
         }
         string axis=aggregate?"rooms":"rounds";
         var battleAxis=new ReportChart.Choice(axis,ModText.Get("chart."+axis),ReportIcons.Metric(axis),IsRoundAxis:!aggregate);
-        ReportChart.Choice[] axes=[battleAxis];
-        ReportChart.Choice[] balanceAxes=[new("floors",ModText.Get("chart.floors"),UiTexture(FloorIcon)),battleAxis];
+        ReportChart.Choice[] axes=aggregate && rooms.Count>1 && battles.Any(b=>b.Rounds is {Count:>0})
+            ?[battleAxis,new("roundMeans",ModText.Get("chart.rounds"),ReportIcons.Metric("rounds"),DefaultKind:ChartKind.Line,IsAverage:true)]
+            :[battleAxis];
+        ReportChart.Choice[] balanceAxes=floors.Count>0
+            ?[new("floors",ModText.Get("chart.floors"),UiTexture(FloorIcon)),battleAxis]:[battleAxis];
         if(rooms.Count==0 && floors.Count>0)
         {
             metrics.RemoveAll(metric=>!metric.IsBalance);
             axes=balanceAxes=[balanceAxes[0]];
         }
-        var chart=ReportChart.Create(metrics,axes,Read,N,overlay.Contribution.TrendState("roomOverview"),
-            choice=>floors.Count>0 && choice.IsBalance?balanceAxes:axes,turnRates:overlay.preferences.ShowTurnRates);
+        var chart=ReportChart.Create(metrics,axes,Read,N,state,
+            choice=>choice.IsBalance?balanceAxes:axes,turnRates:overlay.preferences.ShowTurnRates,doom:doom);
         host.AddChild(chart);
-        if(aggregate)chart.Canvas.PointSelected+=p=>OpenChartRoom(rooms,p.Key,floors);
+        if(aggregate)chart.Canvas.PointSelected+=p=>{if(p.Key.Length>0)OpenChartRoom(rooms,p.Key,floors);};
     }
 
     private void OpenChartRoom(IReadOnlyList<(RouteNavigation.RouteStop? Stop,BattleReport? Battle)> rooms,string key,

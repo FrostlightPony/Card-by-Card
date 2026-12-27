@@ -21,7 +21,7 @@ internal sealed partial class ReportNavigation
     private readonly Dictionary<(string Range,string Owner),Dictionary<string,bool>> roomFolds=new();
 
 
-    private readonly Dictionary<(string Range,string Owner),(UtilitySource? Source,ContributionPage.DamageVariant? Variant,
+    private readonly Dictionary<(string Range,string Owner),(UtilitySource? Source,ContributionPage.DamageVariant? Variant,ContributionPage.FamilyChoice? Family,
         string? Card,string? Relic,UtilitySource? Potion)> roomSelections=new();
     internal RoomView? renderedView;
     private (Page Page,string Filter) lastContribution=(Page.Contributions,"");
@@ -85,7 +85,8 @@ internal sealed partial class ReportNavigation
             if(currentRange!=null && moved)
             {
                 var choice=roomSelections.GetValueOrDefault((key,overlay.selectedPlayer??""));
-                (overlay.Contribution.selectedUtilitySource,overlay.Contribution.selectedDamageVariant,overlay.Contribution.selectedCard,overlay.Relic.selectedRelic,overlay.Potion.selectedPotion)=choice;
+                (overlay.Contribution.selectedUtilitySource,overlay.Contribution.selectedDamageVariant,overlay.Contribution.selectedFamily,
+                    overlay.Contribution.selectedCard,overlay.Relic.selectedRelic,overlay.Potion.selectedPotion)=choice;
                 overlay.Team.selectedSupportKind=roomSupport.GetValueOrDefault((key,overlay.selectedPlayer??"",overlay.Team.showReceivedSupport));
                 overlay.Team.supportFocus=null;
                 overlay.Overview.enemyLossFocus=null;
@@ -137,6 +138,7 @@ internal sealed partial class ReportNavigation
             roomOverviews[view.Range]=overlay.Overview.showBattleRewards;
         if(overlay.page==Page.TeamSupport && overlay.Team.selectedSupportKind!=null)
             roomSupport[(view.Range,view.Owner,overlay.Team.showReceivedSupport)]=overlay.Team.selectedSupportKind;
-        roomSelections[(view.Range,view.Owner)]=(overlay.Contribution.selectedUtilitySource,overlay.Contribution.selectedDamageVariant,overlay.Contribution.selectedCard,overlay.Relic.selectedRelic,overlay.Potion.selectedPotion);
+        roomSelections[(view.Range,view.Owner)]=(overlay.Contribution.selectedUtilitySource,overlay.Contribution.selectedDamageVariant,
+            overlay.Contribution.selectedFamily,overlay.Contribution.selectedCard,overlay.Relic.selectedRelic,overlay.Potion.selectedPotion);
     }
 }

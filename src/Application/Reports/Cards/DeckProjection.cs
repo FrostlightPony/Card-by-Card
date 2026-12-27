@@ -155,7 +155,7 @@ public static class DeckProjection
                 row.ObserveOrigin(creation.Card);
                 decimal created=group.Max(g=>g.Amount);
                 row.Count+=(int)created;
-                row.CreationDetails.Add((battle,creation,created));
+                row.CreationDetails.Add((battle,creation,created,card));
                 int? start=group.Where(g=>g.Round>0).Min(g=>g.Round);
                 GeneratedTurns(row,creation,start,(int)created);
                 foreach(var generated in group)
@@ -268,6 +268,17 @@ public static class DeckProjection
                 sources.TryGetValue(id,out var variants);
                 return variants is {Count:1}?variants.First():null;
             }
+            // Attribute the change to the receiving physical card, independently of
+            // provider credit. Never fall back to a same-name card for this lookup.
+            foreach(var change in battle.CardChanges)
+            {
+                if(change.RecipientId!=playerId || !CardChangeReport.IsBaseValue(change.Metric) ||
+                    change.Before==change.After || change.Card.InstanceId.Length==0)continue;
+                var face=change.Card;
+                var target=playedInstances.GetValueOrDefault((face.CardId,face.InstanceId)) ??
+                    createdInstances.GetValueOrDefault(face.InstanceId) ?? deckInstances.GetValueOrDefault(change.DeckInstanceId);
+                if(target?.CardId==face.CardId)(target.Modifications??=[]).Add((battle,change));
+            }
             DeckCardRow? UtilityRow(string source,string playId,string instance="")
             {
                 string id=CardSource(battle,playerId,source);
@@ -349,7 +360,7 @@ public static class DeckProjection
                 if(!exactDefinitions || origin.TriggerPlayerId!=playerId || origin.Trigger.Length==0)return;
                 string source=CardSource(battle,origin.PlayerId,origin.Source);
                 if(!origin.HasSeparateTrigger(source))return;
-                Credit(origin.Trigger,origin.TriggerPlayId,"triggeredDamage",amount,hit,provider:provider);
+                Credit(origin.Trigger,origin.TriggerPlayId,"triggeredDamage",amount,hit,ally:origin.PlayerId!=playerId,provider:provider);
             }
             foreach(var hit in battle.Hits)
             {

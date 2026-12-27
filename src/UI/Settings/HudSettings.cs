@@ -38,16 +38,7 @@ internal sealed partial class SettingsPage
         var all=layout.Groups.SelectMany(g=>g.Tabs).Where(id=>Enum.IsDefined(id) ||
             layout.Panes[id].Enabled || layout.HiddenTabs.Contains(id)).ToArray();
         void Add(HFlowContainer row,string key,string text,Texture2D? icon,bool active,HudWindow? target)
-        {
-            var button=overlay.Navigation.ReportTab("Configure"+key,text,()=>{settingsPane=target;overlay.refreshRequested=true;},
-                compact:true,persistent:false);
-            button.Icon=icon;
-            button.ExpandIcon=true;button.AddThemeConstantOverride("icon_max_width",20);
-            float width=button.GetThemeFont("font").GetStringSize(button.Text,fontSize:button.GetThemeFontSize("font_size")).X;
-            button.CustomMinimumSize=new Vector2(Mathf.Ceil(width)+(icon!=null?55:32),42);
-            button.SetPressedNoSignal(active);
-            row.AddChild(button);
-        }
+            =>AddSettingsTab(row,"Configure"+key,text,icon,active,()=>settingsPane=target);
         Add(tabs,"All",ModText.Get("hud.allWindows"),null,settingsPane==null,null);
         foreach(var category in Enum.GetValues<HudCategory>())
         {
@@ -87,7 +78,7 @@ internal sealed partial class SettingsPage
             foreach(var group in groups)
             {
                 group.FollowCombat=value;
-                if(value)group.Collapsed=overlay.Hud.hudHeadersOnly;
+                if(value)group.Collapsed=overlay.Hud.BetweenBattles;
             }
             overlay.Hud.SaveLayout();
         });

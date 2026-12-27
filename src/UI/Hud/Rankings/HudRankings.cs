@@ -25,8 +25,9 @@ internal sealed partial class HudRankings(CombatReportOverlay overlay)
         internal Label? Empty;
     }
     internal readonly Dictionary<HudWindow,MetricPane> metrics=[];
-    internal readonly Dictionary<HudWindow,OptionButton> roundPickers=[];
-    private readonly Dictionary<HudWindow,(int Count,string Language)> roundMenus=[];
+    private readonly Dictionary<HudWindow,OptionButton> roundPickers=[];
+    private readonly Dictionary<HudWindow,(int Count,string Language,bool Run)> roundMenus=[];
+    private readonly HudRunRanking runRanking=new();
     private ulong nextExtraRefresh;
     internal void InvalidateRefresh()=>nextExtraRefresh=0;
 
@@ -47,9 +48,11 @@ internal sealed partial class HudRankings(CombatReportOverlay overlay)
     {
         var picker=roundPickers[id];
         int current=battle.Rounds?.LastOrDefault()?.Number??0;
-        var key=(current,overlay.previousLanguage??"");
+        bool allowRun=overlay.Hud.Metric(id).SupportsRun();
+        var key=(current,overlay.previousLanguage??"",allowRun);
         int scope=overlay.preferences.Hud.Panes[id].Round;
-        if(current==0)scope=0;
+        if(scope==HudRanking.RunScope && !allowRun)scope=0;
+        if(current==0 && scope!=HudRanking.RunScope)scope=0;
         else if(scope>current)scope=-1;
         if(roundMenus.GetValueOrDefault(id)!=key && !picker.GetPopup().Visible)
         {
@@ -61,19 +64,21 @@ internal sealed partial class HudRankings(CombatReportOverlay overlay)
             }
             if(current>0)Add(-1,ModText.Get("hud.current"));
             Add(0,ModText.Get("hud.battle"));
+            if(allowRun)Add(HudRanking.RunScope,ModText.Get("hud.run"));
             for(int n=1;n<=current;n++)Add(n,GameLabels.Turn(n));
             roundMenus[id]=key;
         }
-        int index=scope switch { <0=>0,0=>current>0?1:0,_=>scope+1 };
-        if(index<picker.ItemCount)
+        for(int index=0;index<picker.ItemCount;index++)
         {
+            if(picker.GetItemMetadata(index).AsInt32()!=scope)continue;
             if(picker.Selected!=index)picker.Select(index);
             string range=scope==0 && ModRuntime.Current==null?ModText.Get("hud.last"):picker.GetItemText(index);
-            if(ModRuntime.Current==null && scope!=0)range=ModText.Get("hud.last")+" "+range;
+            if(ModRuntime.Current==null && scope is not (0 or HudRanking.RunScope))range=ModText.Get("hud.last")+" "+range;
             picker.Text=range;
             picker.AccessibilityName=picker.Text;
+            break;
         }
-        return scope<0?current:scope;
+        return scope==-1?current:scope;
     }
 
     internal void CreateMetricPane(HudWindow id)
@@ -91,7 +96,9 @@ internal sealed partial class HudRankings(CombatReportOverlay overlay)
         {
             if(picker.IsItemSeparator((int)index) || !Enum.TryParse<HudMetric>(picker.GetItemMetadata((int)index).AsString(),out var metric))return;
             if(overlay.Hud.Metric(id)==metric)return;
-            overlay.preferences.Hud.Panes[id].Metric=metric;
+            var pane=overlay.preferences.Hud.Panes[id];
+            pane.Metric=metric;
+            if(!metric.SupportsRun() && pane.Round==HudRanking.RunScope)pane.Round=0;
             overlay.Hud.SaveLayout();
         };
         header.AddChild(picker);
@@ -137,12 +144,13 @@ internal sealed partial class HudRankings(CombatReportOverlay overlay)
     internal void UpdateAdditionalPanes(Vector2 viewport,ulong now,bool changed)
     {
         var battle=overlay.Hud.hudBattle;
+        if(battle==null)runRanking.Clear();
         bool tick=now>=nextExtraRefresh;
         if(tick)nextExtraRefresh=now+200;
         foreach(var (id,pane) in metrics)
         {
             var view=overlay.Hud.panes[id];
-            if(overlay.hideSpectatorWindows || !overlay.Hud.ShowsPane(id) || battle==null)
+            if(overlay.hideSpectatorWindows || !overlay.Hud.ShowsPane(id) || battle==null && !overlay.Hud.BetweenBattles)
             {
                 if(view.Root.Visible){view.Root.Hide();view.Placement.Cancel();}
                 continue;
@@ -153,12 +161,17 @@ internal sealed partial class HudRankings(CombatReportOverlay overlay)
             view.Root.Show();
             if(force || tick && pane.Revision!=ModRuntime.Revision)
             {
-                int scope=RoundScope(id,battle);
-                if(pane.CardOwner!=null)DrawCardRanks(id,pane,battle,force,scope);
-                else DrawPlayerRanks(id,pane,battle,force,scope);
+                if(battle==null)roundPickers[id].Text=ModText.Get("hud.battle");
+                else
+                {
+                    int scope=RoundScope(id,battle);
+                    if(pane.CardOwner!=null)DrawCardRanks(id,pane,battle,force,scope);
+                    else DrawPlayerRanks(id,pane,battle,force,scope);
+                }
                 pane.Battle=battle;pane.LastFight=last;pane.Revision=ModRuntime.Revision;
             }
-            overlay.Hud.SizeHudWindow(id,view.Root,pane.Scroll,pane.Body,viewport,pane.CardOwner!=null?260:235,
+            if(battle==null)overlay.Hud.SizeCollapsedHud(id,viewport);
+            else overlay.Hud.SizeHudWindow(id,view.Root,pane.Scroll,pane.Body,viewport,pane.CardOwner!=null?260:235,
                 autoBodyHeight:viewport.Y*.32f);
             HudWindowPlacement.ScaleToFit(view.Root,viewport,overlay.Hud.Group(id).Zoom);
             var size=view.Root.Size*view.Root.Scale;

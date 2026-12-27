@@ -37,14 +37,13 @@ internal sealed partial class DeckNavigation(CombatReportOverlay overlay)
         deckSourceManualPick=owner!=null;
         overlay.showUnplayedCard=true;
         SelectContributionIdentity(UtilitySource.For(overlay.selectedPlayer,source.Row.CardId,source.Row),source);
-        foreach(string section in new[]{"cards","hit","utilitySources","combinedSources"})
-            overlay.preferences.Sections[section]=true;
     }
 
     internal void SelectContributionIdentity(UtilitySource source,DeckContributions? card)
     {
         overlay.Contribution.hiddenDamageLegend=null;
         overlay.Contribution.ResetDetails();
+        overlay.Contribution.selectedFamily=null;
         overlay.Contribution.selectedCard=source.Id;
         overlay.Contribution.selectedDamageVariant=card is {} exact?ContributionPage.DamageDefinition(exact.Row):null;
         overlay.Contribution.selectedUtilitySource=source;

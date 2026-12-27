@@ -33,10 +33,13 @@ public sealed class ArchiveCatalog : IArchiveCatalog
             string[]? keep=type.Type==typeof(BattleReport)
                 ?["Id","AttemptId","Completed","Floor","Players","RouteNodeId","RouteRoomIndex","EncounterId","BattleKind"]
                 :type.Type==typeof(PlayerReport)?["Id","Name","UsesCharacterName","CharacterId","Vitals"]
-                :type.Type==typeof(RouteRoomReport)?["RoomType","ModelId","IsFallback","PlayerVitals","MonsterIds","TurnsTaken"]
+                :type.Type==typeof(RouteRoomReport)?["RoomType","ModelId","IsFallback","PlayerVitals","EntryDecks","MonsterIds","TurnsTaken"]
+                :type.Type==typeof(RoomEntryDeck)?["Name","UsesCharacterName","CharacterId"]
                 :type.Type==typeof(RouteChoiceReport)?["Kind","Key","Chosen"]
                 :type.Type==typeof(RouteResultReport)?["Kind","ModelId","RelatedId","Amount","UpgradeLevel"]:null;
             if(keep==null)return;
+            // The positional constructor requires Cards, which the history list skips.
+            if(type.Type==typeof(RoomEntryDeck))type.CreateObject=()=>new RoomEntryDeck("","",false,[]);
             type.OnDeserialized=null;
             for(int i=type.Properties.Count-1;i>=0;i--)
                 if(!keep.Contains(type.Properties[i].Name))type.Properties.RemoveAt(i);
@@ -123,7 +126,9 @@ public sealed class ArchiveCatalog : IArchiveCatalog
             var prior=saved?.GetValueOrDefault(id);
             if(!cache.TryGetValue(dir,out var cached) || cached.Stamp!=stamp || (summaryPath==null && !openingReport && cached.FromDisk))
             {
+                // Older summaries always omitted the party before the first battle.
                 if(prior?.Stamp==stamp && prior.Info is {Key.Length:>0,Players:not null,Seed:not null,NativeResumeKey:not null,RunMode:not null} info &&
+                    (info.Battles>0 || info.Players.Count>0) &&
                     StringComparer.OrdinalIgnoreCase.Equals(dir,DirectoryFor(profile,info.Key)) &&
                     info.Players.All(p=>p is {Id:not null,Name:not null,CharacterId:not null}))
                     cached=new(stamp,info with {Members=[info.Key]}) {FromDisk=true};
@@ -154,6 +159,11 @@ public sealed class ArchiveCatalog : IArchiveCatalog
         return list;
     }
 
+    private static IEnumerable<PlayerReport> Roster(RunArchiveData data) =>
+        data.Battles.Count>0 ? data.Battles.SelectMany(b=>b.Players) :
+        data.Route.SelectMany(n=>n.Rooms).SelectMany(r=>r.EntryDecks?.AsEnumerable()??[])
+            .Select(entry=>entry.Value.ToPlayer(entry.Key));
+
     private static ArchivedRunInfo Describe(RunArchiveData data,DateTime updated,long bytes) =>
         new() {
             Key=data.RunKey, NativeResumeKey=data.NativeResumeKey, Seed=data.Seed, RunMode=data.RunMode, Ascension=data.Ascension, UpdatedUtc=updated,
@@ -161,7 +171,7 @@ public sealed class ArchiveCatalog : IArchiveCatalog
             Floors=data.Route.Select(n=>n.Floor).Concat(data.Battles.Select(b=>b.Floor)).DefaultIfEmpty(0).Max(),
             InProgress=data.Battles.Any(b=>!b.Completed), Bytes=bytes, Members=[data.RunKey],
             Outcome=data.Outcome is RunOutcome.Victory or RunOutcome.Defeat?data.Outcome:RunOutcome.Unknown,
-            Players=data.Battles.SelectMany(b=>b.Players).GroupBy(p=>p.Id).Select(g=>
+            Players=Roster(data).GroupBy(p=>p.Id).Select(g=>
             {
                 var p=g.Last();
                 var end=data.Route.LastOrDefault();
@@ -171,7 +181,7 @@ public sealed class ArchiveCatalog : IArchiveCatalog
                 if((vitals==null || data.Outcome is RunOutcome.Victory or RunOutcome.Defeat) &&
                     end?.Players.Find(r=>r.PlayerId==p.Id) is {MaxHp:>0} last)
                     vitals=new(last.CurrentHp,last.MaxHp,vitals?.Gold??last.CurrentGold);
-                if(vitals==null && (end==null || room?.BattleIds.Contains(data.Battles.Last().Id)==true))
+                if(vitals==null && data.Battles.LastOrDefault() is {} battle && (end==null || room?.BattleIds.Contains(battle.Id)==true))
                     vitals=p.Vitals;
                 return new PlayerReport { Id=p.Id,Name=p.Name,UsesCharacterName=p.UsesCharacterName,CharacterId=p.CharacterId,Vitals=vitals };
             }).ToList()
@@ -320,7 +330,8 @@ public sealed class ArchiveCatalog : IArchiveCatalog
         var identified=eligible.Where(i=>i.NativeResumeKey==live.RunKey || i.Key==localCheckpointKey).Take(2).ToArray();
         if(identified.Length>0)return identified.Length==1?identified[0].Key:live.RunKey;
         var matching=eligible
-            .Where(i=>ReadSingle(profile,i.Key) is {} archive && MultiplayerRunHistory.Matches(archive,live))
+            .Where(i=>ReadSingle(profile,i.Key) is {} archive &&
+                (MultiplayerRunHistory.MatchesInterrupted(archive,live) || MultiplayerRunHistory.Matches(archive,live)))
             .Take(2).ToArray();
         return matching.Length==1?matching[0].Key:live.RunKey;
     }

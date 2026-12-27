@@ -12,12 +12,15 @@ namespace CombatStatistics.UI;
 internal sealed partial class HudWorkspace(CombatReportOverlay overlay)
 {
     internal sealed record PaneView(Control Root,HBoxContainer Header,HudWindowPlacement Placement,HBoxContainer Tabs,
-        HBoxContainer Toolbar,ScrollContainer TabScroll,Control Grip,Control[] Body);
+        HBoxContainer Toolbar,ScrollContainer TabScroll,Control Grip,Control[] Body)
+    {
+        internal bool Reduced;
+    }
     internal readonly Dictionary<HudWindow,PaneView> panes=[];
     private readonly Dictionary<HudWindow,bool> activePanes=[];
     internal readonly Dictionary<HudWindow,Button> paneSwitches=[];
     internal bool hudTabsDirty=true,hudOrderDirty=true;
-    private HudWindow? draggingTab;
+    private Button? draggingTab;
     private bool layerDragChanged;
     private readonly Label layerOrderHint=new() {Name="HudLayerOrder",Visible=false,ZIndex=21,
         MouseFilter=Control.MouseFilterEnum.Ignore};
@@ -381,11 +384,7 @@ internal sealed partial class HudWorkspace(CombatReportOverlay overlay)
 
     internal bool UpdateHudGroups(bool language)
     {
-        if(language)
-        {
-            RefreshHudReadability();
-            foreach(var id in panes.Keys)ApplyPaneOpacity(id);
-        }
+        UpdateHudTextScale(language);
         if(hudTabsDirty || language)
         {
             foreach(var (id,pane) in panes)
@@ -393,22 +392,15 @@ internal sealed partial class HudWorkspace(CombatReportOverlay overlay)
                 ReportHints.Set(pane.Grip,ModText.Get("miniWindow.moveWindow"));
                 HudRankings.ClearHudRows(pane.Tabs);
                 var group=Group(id);
-                foreach(var tab in group.Tabs.Where(t=>overlay.preferences.Hud.Panes[t].Enabled && Available(t) &&
-                    !(t==HudWindow.Hands && id==HudWindow.Status)))
+                var tabs=group.Tabs.Where(t=>overlay.preferences.Hud.Panes[t].Enabled && Available(t) &&
+                    !(t==HudWindow.Hands && id==HudWindow.Status)).ToList();
+                foreach(var tab in tabs)
                 {
                     var button=overlay.Navigation.ReportTab("HudTab"+tab,"",()=>SelectPane(tab),compact:true,iconOnly:true,persistent:false);
                     button.MouseDefaultCursorShape=Control.CursorShape.PointingHand;
                     button.Icon=PaneIcon(tab);
-                    button.AccessibilityName=TabTitle(tab);
-                    var repeats=group.Tabs.Where(t=>Metric(t)==Metric(tab) && overlay.preferences.Hud.Panes[t].Enabled && Available(t)).ToList();
+                    button.AccessibilityName=TabTitle(tab,tabs);
                     if(button.Icon==null)button.Text=ViewTitle(tab);
-                    else if(Metric(tab)!=HudMetric.None && repeats.Count>1)
-                    {
-                        var round=overlay.preferences.Hud.Panes[tab].Round;
-                        button.Text=repeats.Count(t=>overlay.preferences.Hud.Panes[t].Round==round)>1?
-                            "#"+(repeats.IndexOf(tab)+1):RangeTitle(round);
-                        button.AddThemeFontSizeOverride("font_size",14);
-                    }
                     StylePaneIcon(button);
                     button.SetMeta("pane_id",(int)tab);
                     button.SetPressedNoSignal(tab==id);
@@ -450,8 +442,11 @@ internal sealed partial class HudWorkspace(CombatReportOverlay overlay)
                     (overlay.tree.Root.GetVisibleRect().Size-layerOrderHint.Size).Max(Vector2.Zero));
             return true;
         }
-        if(draggingTab==null)ClearDropPreview();
-        return draggingTab!=null;
+        // A hidden or rebuilt tab can lose mouse capture before the release event.
+        if(draggingTab!=null && GodotObject.IsInstanceValid(draggingTab) && draggingTab.IsVisibleInTree())return true;
+        draggingTab=null;
+        ClearDropPreview();
+        return false;
     }
 
     private void ClearDropPreview()
@@ -492,8 +487,8 @@ internal sealed partial class HudWorkspace(CombatReportOverlay overlay)
         if(input is not InputEventMouse mouse)return;
         var point=mouse.GlobalPosition;
         if(input is InputEventMouseButton {ButtonIndex:MouseButton.Left,Pressed:true})
-        {tabStart=point;draggingTab=id;return;}
-        if(draggingTab!=id)return;
+        {tabStart=point;draggingTab=button;return;}
+        if(draggingTab!=button)return;
         bool moved=point.DistanceTo(tabStart)>7;
         if(input is InputEventMouseMotion && moved)PreviewTarget(point,id,button);
         if(input is not InputEventMouseButton {ButtonIndex:MouseButton.Left,Pressed:false})return;

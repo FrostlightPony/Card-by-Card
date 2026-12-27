@@ -221,16 +221,19 @@ public static class ModRuntime
         return key;
     }
 
-    internal static void SelectRun(string key,string? seed=null,string? nativeResumeKey=null)
+    internal static bool SelectRun(string key,string? seed=null,string? nativeResumeKey=null)
     {
-        if (!SaveManager.Instance.IsProfileInitialized) return;
+        if (!SaveManager.Instance.IsProfileInitialized) return false;
+        bool selected=false;
         Guard(() =>
         {
             session.Select(ProfileDirectory,key,Path.Combine(directory,"run.json"),seed,nativeResumeKey);
+            selected=true;
             if(RunManager.Instance.DebugOnlyGetState() is {} run)
                 session.SetOutcome(session.Data.Outcome,ArchiveMode(run,run.GameMode),run.AscensionLevel);
         });
         Revision++;
+        return selected;
     }
 
     internal static void ResumeAtCheckpoint(int settledFloors)
@@ -250,26 +253,36 @@ public static class ModRuntime
         Revision++;
     }
 
+    internal static void SetPartyCheckpoint(string? checkpoint) => session.Data.PartyCheckpoint=checkpoint;
+
     internal static void SetRoute(List<RouteNodeReport> route) =>
         Guard(() => { if (session.SetRoute(route)) { Revision++; RouteRevision++; } });
 
     public static void Begin(BattleLedger ledger, string runKey, string battleKey,string? seed=null)
     {
-        SelectRun(runKey,seed);
-        Guard(() => session.Begin(ledger.Report, battleKey));
+        ledger.Report.Id=battleKey;
+        BeginBattle(ledger.Report,()=>SelectRun(runKey,seed));
+    }
+
+    internal static void BeginBattle(BattleReport battle,Func<bool> select)
+    {
+        int profile=ProfileId;
+        var run=RunManager.Instance.DebugOnlyGetState();
+        bool SelectSameRun()=>profile==ProfileId && ReferenceEquals(run,RunManager.Instance.DebugOnlyGetState()) && select();
+        Guard(()=>session.Begin(battle,SelectSameRun));
         Touch();
     }
 
     public static void Finish(BattleLedger ledger)
     {
-        if (!ReferenceEquals(Current, ledger.Report)) return;
+        if (!session.Owns(ledger.Report)) return;
         Guard(() => session.Finish(ledger.Report));
         GameLabels.ReleaseCaptureAtlas();
         Touch();
     }
     public static void Abort(BattleLedger ledger)
     {
-        if (!ReferenceEquals(Current,ledger.Report)) return;
+        if (!session.Owns(ledger.Report)) return;
         Guard(() => session.Abort(ledger.Report));
         Touch();
     }

@@ -46,29 +46,41 @@ internal sealed class ReportNavigationStrip
         };
     }
 
-    internal ReportNavigationStrip(string name,Label title,Label subtitle,Button? previous,Button? next)
-        :this(name,Heading(title,subtitle),previous,next) { }
+    internal ReportNavigationStrip(string name,Label title,Label subtitle,Button? previous,Button? next,bool stacked=false)
+        :this(name,Heading(title,subtitle,stacked),previous,next,stacked) { }
 
-    private static Control Heading(Label title,Label subtitle)
+    private static Control Heading(Label title,Label subtitle,bool stacked)
     {
-        var heading=new VBoxContainer {SizeFlagsVertical=Control.SizeFlags.ShrinkCenter};
-        heading.AddThemeConstantOverride("separation",0);
-        title.AddThemeFontSizeOverride("font_size",24);
+        BoxContainer heading=stacked?new HBoxContainer():new VBoxContainer();
+        heading.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
+        if(stacked)heading.SizeFlagsHorizontal=title.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
+        heading.AddThemeConstantOverride("separation",stacked?8:0);
+        title.AddThemeFontSizeOverride("font_size",stacked?20:24);
         subtitle.AddThemeFontSizeOverride("font_size",18);
         heading.AddChild(title);
         heading.AddChild(subtitle);
         return heading;
     }
 
-    internal ReportNavigationStrip(string name,Control heading,Button? previous=null,Button? next=null)
+    internal ReportNavigationStrip(string name,Control heading,Button? previous=null,Button? next=null,bool stacked=false)
     {
         Root.Name=name;
         var line=new HBoxContainer();
         line.AddThemeConstantOverride("separation",13);
-        Root.AddChild(line);
-        line.AddChild(heading);
+        if(stacked)
+        {
+            var column=new VBoxContainer();
+            Root.AddChild(column);
+            column.AddChild(line);
+            column.AddChild(Scroll);
+        }
+        else
+        {
+            Root.AddChild(line);
+            line.AddChild(heading);
+        }
         if(previous!=null)AddArrow(previous);
-        line.AddChild(Scroll);
+        line.AddChild(stacked?heading:Scroll);
         Scroll.AddChild(nodes);
         // Let connectors distribute the viewport remainder. The minimum width still drives overflow.
         nodes.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
@@ -97,10 +109,7 @@ internal sealed class ReportNavigationStrip
 
         void AddArrow(Button button)
         {
-            button.Flat=true;
-            button.ClipText=false;
-            button.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
-            button.AddThemeFontSizeOverride("font_size",31);
+            ReportPages.StyleArrow(button,31);
             line.AddChild(button);
         }
     }

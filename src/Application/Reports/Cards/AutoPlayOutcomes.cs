@@ -21,7 +21,7 @@ internal static class AutoPlayOutcomes
             yield return new(battle,providers[change],change.Source,prefix+result.Metric,result.Amount,
                 change.Trigger,change.TriggerPlayerId,change.SourcePlayId,"",Change:change,
                 RecordedRound:result.Round,OutcomeHit:result.Hit,OutcomeShare:result.Share,OutcomePlay:result.Play,
-                OutcomeActivationId:result.Activation,ChargePart:result.Charge);
+                OutcomeActivationId:result.Activation,ChargePart:result.Charge,OutcomeBlock:result.Block);
         }
     }
 }

@@ -102,6 +102,8 @@ public sealed class RunArchive : IRunArchive
         if (battle.AttemptId.Length == 0) battle.AttemptId = Guid.NewGuid().ToString("N");
         Active = battle;
         checkpoint = null;
+        // A late registration goes straight to Finish. Never checkpoint a completed battle.
+        if (battle.Completed) return;
         SaveHistory();
         SaveActive();
     }
@@ -213,6 +215,8 @@ public sealed class RunArchive : IRunArchive
 
     private void SaveHistory()
     {
+        // Keep immediate changes pending for Close if the write fails.
+        historyDirty=true;
         ArchiveStorage.SaveHistory(folder!,Data);
         historyDirty=false;
         pendingHistorySave=null;

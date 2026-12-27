@@ -114,7 +114,7 @@ internal sealed partial class HistoryPage(CombatReportOverlay overlay)
     internal bool selectLatestFight;
     internal string? requestedFightPlayer;
 
-    internal void ReturnFromHistory(Page destination,string? playerId=null)
+    internal void ReturnFromHistory(Page destination,string? playerId=null,bool wholeRun=false)
     {
         if(destination==Page.Overview)overlay.Overview.ExpandOverviewStatistics();
         if(HasLiveReport)
@@ -123,7 +123,7 @@ internal sealed partial class HistoryPage(CombatReportOverlay overlay)
             bool restoreGlobal=playerId==null && global?.RunKey==ModRuntime.SelectedRunKey;
             liveGlobalView=null;
             ClearArchive();
-            overlay.scope=restoreGlobal?Scope.Run:Scope.Floor;
+            overlay.scope=wholeRun || restoreGlobal?Scope.Run:Scope.Floor;
             overlay.displayedHistory=null;
             selectLatestFight=true;
             requestedFightPlayer=restoreGlobal?global?.PlayerId:playerId;

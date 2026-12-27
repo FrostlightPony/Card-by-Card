@@ -11,6 +11,7 @@ using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Hooks;
+using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.ValueProps;
 using static CombatStatistics.Game.GameCapture;
@@ -28,11 +29,30 @@ internal static class BlockModifiers
         public AbstractModel? Source;
         public CardModel? Trigger;
         public CardPlay? Play;
+        public decimal? CardBase;
+        public bool HasGrowth;
         public IReadOnlyList<Contribution>? Origins;
         public List<DamageModifier> Factors = new();
     }
     private static readonly AsyncLocal<BlockPass?> GainingBlock = new();
     [ThreadStatic] private static BlockPass? blockCalculation;
+
+    // The native BlockVar overload forwards to the numeric command. Accept
+    // only the registered variable on this play, never an equal flat amount.
+    private sealed record CardBlock(Creature Target,BlockVar Variable,CardPlay Play);
+    private static readonly AsyncLocal<CardBlock?> Input=new();
+    [HarmonyPatch(typeof(CreatureCmd),nameof(CreatureCmd.GainBlock),
+        [typeof(Creature),typeof(BlockVar),typeof(CardPlay),typeof(bool)])]
+    private static class CardBlockCommand
+    {
+        private static void Prefix(Creature __0,BlockVar __1,CardPlay? __2,out CardBlock? __state)
+        {
+            __state=Input.Value;
+            Input.Value=__2!=null && __2.Card.DynamicVars.TryGetValue(__1.Name,out var live) &&
+                ReferenceEquals(__1,live)?new(__0,__1,__2):null;
+        }
+        private static void Finalizer(CardBlock? __state)=>Input.Value=__state;
+    }
 
     [HarmonyPatch(typeof(CreatureCmd), nameof(CreatureCmd.GainBlock),
         [typeof(Creature),typeof(decimal),typeof(ValueProp),typeof(CardPlay),typeof(bool)])]
@@ -51,6 +71,17 @@ internal static class BlockModifiers
             {
                 pass.Raw = value.Raw;
                 pass.Factors.AddRange(value.Factors);
+            }
+            else if(Input.Value is {} read && ReferenceEquals(read.Play,cardPlay) && ReferenceEquals(read.Target,creature) &&
+                ReferenceEquals(source,read.Play.Card) && read.Variable.BaseValue==amount)
+            {
+                if(CardCapture.GrowthFor(read.Play.Card,read.Variable) is {} growth)
+                {
+                    pass.Raw-=growth.Additive;
+                    pass.Factors.Add(growth);
+                    pass.HasGrowth=true;
+                }
+                if(read.Variable.Name=="Block")pass.CardBase=pass.Raw;
             }
             GainingBlock.Value = pass;
         }
@@ -136,7 +167,25 @@ internal static class BlockModifiers
             ?found:SourcePlay(trigger);
         var sourcePlay=SourcePlay(source);
         if(sourcePlay.Length==0 && source is CardModel && ReferenceEquals(source,trigger))sourcePlay=triggerPlay;
+        if(pass is {CardBase:{} basis,Modified:{} final} && source is CardModel {IsUpgraded:true} &&
+            Current!.FindPlay(sourcePlayer,sourcePlay) is {} played && pass.Factors.All(f=>f.Multiplier>=0))
+        {
+            decimal check=pass.Raw,factor=1;
+            foreach(var f in pass.Factors)
+            {
+                check=(check+f.Additive)*f.Multiplier;
+                factor*=f.Multiplier;
+            }
+            if(check==final && Math.Floor(final)>=delta)
+                (played.BlockGrants??=[]).Add(new(basis,final,factor,delta));
+        }
         var parts = new List<Contribution>();
+        if(pass is {HasGrowth:true,Factors.Count:>12} &&
+            pass.Factors.Count(f=>f.Additive>0 || f.Multiplier>1)>12)
+        {
+            pass.Raw=pass.CommandAmount;
+            pass.Factors.RemoveAt(0);
+        }
         if (pass?.Modified is decimal modified && pass.Factors.Count > 0)
         {
             // When the native block maximum binds, the measured delta is the room left under that bound.

@@ -414,6 +414,7 @@ public sealed partial class CombatReportOverlay
                 History.OpenNativeHistory(history);
             else if(!HistoryPage.HasLiveReport) History.OpenHistoryAtMenu();
             if(page==Page.Overview)Overview.ExpandOverviewStatistics();
+            if(ContributionPage.IsContributionPage(page))Contribution.OpenSourceList();
             refreshRequested=true;
             UpdateMargins(tree.Root.GetVisibleRect().Size);
         }
@@ -722,12 +723,11 @@ public sealed partial class CombatReportOverlay
         if(inRun && !hideSpectatorWindows)Hud.RefreshPlayerOrder(now);
         Hud.UpdateHudAvailability(inRun);
         Hud.RefreshHudHoverOrder();
-        bool bodyChanged=Hud.SetHudHeaderMode(inRun && !Hud.hudCombat);
+        bool bodyChanged=Hud.UpdateCombatCollapse();
         if(Hud.hudTabsDirty || bodyChanged || languageChanged)Hud.ApplyHudCollapse();
         Rankings.UpdateAdditionalPanes(viewport,now,bodyChanged || viewport != previousViewport || languageChanged);
         LiveCards.UpdateDeckWindow(viewport,now,bodyChanged || viewport!=previousViewport,languageChanged);
         Roster.UpdateStatusWindow(viewport,now,bodyChanged || viewport!=previousViewport || languageChanged);
-        if(Hud.hudHeadersOnly)Hud.UpdateRestingHud(viewport,now,bodyChanged || languageChanged);
         if(Hud.connectedDrag!=null || (!hideSpectatorWindows && Hud.hudConnections.Count>0))Hud.UpdateConnectedHud();
         bool draggingHud=Hud.UpdateHudGroups(languageChanged);
         var hovered=draggingHud || LiveCards.deckOrder?.GetPopup().Visible==true?null:tree.Root.GuiGetHoveredControl();

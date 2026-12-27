@@ -55,6 +55,7 @@ internal sealed partial class RoomPage
                     (source.Variant==null || c.SourceInstanceId==face?.InstanceId)))
                     CardDetails.DrawCardChoice(body,choice);
                 overlay.CardDetails.DrawCardChangeRows(body,null,records);
+                overlay.Contribution.DrawDeckUpgrades(body,stop.Node.Floor,stop.Room,records);
                 if(rewards.Contains(source))
                     OverviewPage.DrawRouteRewards(body,rewards[source].ToList(),Math.Max(75,overlay.ReportWidth-136));
             },headerIcon:RecordedCardArt(face,source.Id),headerRight:overlay.CardDetails.CardDetailSummary(0,metrics.Take(2).ToList(),[],owner));

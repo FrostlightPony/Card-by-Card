@@ -5,6 +5,17 @@ using System.Text.Json.Serialization;
 
 namespace CombatStatistics.Core;
 
+internal static class TargetExpansion
+{
+    // Without a selected enemy, only equal settlements leave a unique answer.
+    internal static AdditionalTargets? FromSingle(IReadOnlyList<decimal> hits)
+    {
+        if(hits.Count<2 || hits.Any(h=>h<0))return null;
+        int extra=hits.Count-1;
+        return new(extra,hits.All(h=>h==hits[0])?extra*hits[0]:null);
+    }
+}
+
 // A request or replay allowance doesn't establish a play. All views use the
 // same recipient and play identity, including when reading a duplicated archive.
 internal readonly record struct ExtraPlay(CardChangeReport Change,CardPlayReport Play)

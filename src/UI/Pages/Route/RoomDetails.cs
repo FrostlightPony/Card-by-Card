@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using CombatStatistics.Core;
+using CombatStatistics.Game;
 using Godot;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Models;
@@ -40,9 +42,12 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
             if(model!=null && model is not AncientEventModel)
             {
                 bool phobia=key.Item2 && model.HasPhobiaModePortrait;
-                var portrait=phobia?model.CreateInitialPhobiaModePortrait():model.CreateInitialPortrait();
-                if(GodotObject.IsInstanceValid(portrait))
-                    eventIllustration=portrait;
+                var nativePath=RoomCapture.EventPortraitPath(model,phobia);
+                if(nativePath.Length>0 && ResourceLoader.Exists(nativePath))
+                {
+                    var portrait=phobia?model.CreateInitialPhobiaModePortrait():model.CreateInitialPortrait();
+                    if(GodotObject.IsInstanceValid(portrait))eventIllustration=portrait;
+                }
             }
         }
         catch(Exception e) { GD.PushWarning("[CombatStatistics] Event portrait "+id+": "+e.Message); }
@@ -223,14 +228,34 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
 
     private static string RoomChoiceName(RouteChoiceReport choice)=>StringHelper.StripBbCode(GameLabels.Choice(choice));
 
-    internal static string DescriptionText(string raw)
+    // Live event templates can still be resolved elsewhere. An archived card has
+    // only its saved text, so keep the readable part when a variable is missing.
+    internal static string CardDescriptionText(string raw)=>
+        PlainDescription(raw.Contains('{')?Regex.Replace(raw,@"\{[^{}\r\n]*\}","?"):raw,false);
+
+    internal static string DescriptionText(string raw,bool showEnergyCount=false)=>
+        raw.Contains('{')?"":PlainDescription(raw,showEnergyCount);
+
+    private static string PlainDescription(string raw,bool showEnergyCount)
     {
-        if(raw.Length==0 || raw.Contains('{'))return "";
-        if(raw.Contains("[img]",StringComparison.Ordinal))
+        if(raw.Length==0)return "";
+        if(raw.Contains("[img",StringComparison.OrdinalIgnoreCase))
         {
-            raw=System.Text.RegularExpressions.Regex.Replace(raw,@"(\[img\]res://images/packed/sprite_fonts/\w+_energy_icon\.png\[/img\])+",
-                match=>(match.Groups[1].Captures.Count>1?match.Groups[1].Captures.Count.ToString():"")+GameLabels.Energy);
-            raw=raw.Replace("[img]res://"+OverviewPage.StarIcon+"[/img]",GameLabels.Stars,StringComparison.Ordinal);
+            // Mods supply their own sprite directories. Strip the image payload together
+            // with its tags, without asking Godot to load resources from an imported report.
+            const string image=@"\[img(?:[ =][^\]]*)?\]";
+            // Match the sprite filename, never an energy directory or energy_shield.
+            const string energy=@"res://(?:[^\[\]]*/)?(?:[\w-]+[_-])?energy(?:[_-]?(?:text[_-])?icon)?\.png";
+            raw=Regex.Replace(raw,"("+image+energy+@"\[/img\])+",
+                match=>
+                {
+                    int count=match.Groups[1].Captures.Count;
+                    if(showEnergyCount)return ModText.Get("common.energyCount",count,GameLabels.Energy);
+                    return (count>1?count.ToString():"")+GameLabels.Energy;
+                },RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            raw=Regex.Replace(raw,image+@"([^\[\]]*)\[/img\]",match=>
+                match.Groups[1].Value=="res://"+OverviewPage.StarIcon?GameLabels.Stars:"?",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         }
         return StringHelper.StripBbCode(raw);
     }
@@ -432,7 +457,7 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
                     textOption?Math.Min(235,available):width,option.Selected,
                     showPrice:false,status:status,icon:icon,note:note,character:character,textOption:textOption,
                     provider:option.SourceRelic.Length>0?new(option.SourceRelic,option.SourcePlayer,stop.Room.RoomType=="Event"?"eventOption":"restOption"):null,
-                    choiceToggle:toggle);
+                    tileAction:toggle);
                 if(healing!=null)foreach(var heal in healing)DrawRestHealing(tile,actor,heal,players,inOption:true);
             }
             OverviewPage.DrawRouteRewards(group,outcomes,available,character:character);

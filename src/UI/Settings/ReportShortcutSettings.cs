@@ -152,6 +152,7 @@ internal static class ReportShortcutSettings
             string prefix=hud?"HudShortcut":"ReportShortcut";
             group.Name=prefix+"Setting";
             binding.Name=prefix+"Key";
+            binding.MouseEntered+=()=>binding.TooltipText=listening==this?"":ReportHints.ClippedTitle(binding);
             reset.Name=prefix+"Reset";
             hint.Name=prefix+"Hint";
             var line=new HBoxContainer {Name=prefix+"Row",SizeFlagsHorizontal=Control.SizeFlags.ShrinkBegin};
@@ -232,7 +233,7 @@ internal static class ReportShortcutSettings
             reset.Text=waiting?ModText.Get("shortcut.cancelBinding"):GameLabels.NativeTerm("settings_ui", "INPUT_SETTINGS.RESET_TO_DEFAULT");
             var key=Hud?CombatReportOverlay.HudShortcutKey:CombatReportOverlay.ShortcutKey;
             binding.Text=waiting?ModText.Get("shortcut.pressNewKey"):OS.GetKeycodeString(key);
-            binding.TooltipText=waiting?"":binding.Text;
+            binding.TooltipText="";
             binding.SetPressedNoSignal(waiting);
             if(!waiting)ShowHint(CombatReportOverlay.IsGameShortcut(key)
                 ?ModText.Get("shortcut.thisKeyIsInUseInThe"):"");

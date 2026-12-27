@@ -7,6 +7,12 @@ namespace CombatStatistics.Charts;
 internal sealed partial class ChartPanel : VBoxContainer
 {
     internal ChartCanvas Canvas { get; } = new();
+    internal bool Cumulative {get;set;}
+    internal System.Action? RangeChanged;
+    internal HBoxContainer Options {get;}=new();
+    internal HBoxContainer AxisRow=>axisRow;
+    internal Control? ComparisonSelector {get;set;}
+    internal OptionButton? MetricPicker=>metric as OptionButton;
 
     private const int AxisPadding = 4;
     private readonly Control verticalAxis = new() { MouseFilter = MouseFilterEnum.Ignore };
@@ -16,17 +22,34 @@ internal sealed partial class ChartPanel : VBoxContainer
     private readonly MarginContainer canvasHost = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
     private readonly Control metric;
     private readonly bool mixedAxes;
+    private readonly bool fitColumn;
     private bool pie;
+    private Control? partSelector;
+
+    internal void AddPartSelector(Control selector)
+    {
+        partSelector=selector;
+        if(legend.GetParent()==axisRow)
+        {
+            axisRow.AddChild(selector);
+            selector.SizeFlagsHorizontal=SizeFlags.ExpandFill;
+            selector.SizeFlagsVertical=SizeFlags.ShrinkCenter;
+            return;
+        }
+        AddChild(selector);
+        MoveChild(selector,1);
+    }
 
     internal ChartPanel(Control metricSelector, Control dimensionSelector, Control typeSelector, Control modeSelector, Control boxScaleSelector,
-        bool inlineLegend=false, bool mixedAxes=false)
+        bool inlineLegend=false, bool mixedAxes=false, bool fitColumn=false)
     {
         metric = metricSelector;
         this.mixedAxes = mixedAxes;
+        this.fitColumn = fitColumn;
         SizeFlagsHorizontal = SizeFlags.ExpandFill;
         AddThemeConstantOverride("separation", 4);
 
-        var options = new HBoxContainer();
+        var options = Options;
         options.AddThemeConstantOverride("separation", 8);
         AddChild(options);
         options.AddChild(typeSelector);
@@ -47,7 +70,16 @@ internal sealed partial class ChartPanel : VBoxContainer
         if (mixedAxes) plot.CustomMinimumSize = new Vector2(0, ChartCanvas.BoxplotHeight);
         AddChild(plot);
         plot.AddChild(verticalAxis);
-        verticalAxis.AddChild(metric);
+        if (fitColumn)
+        {
+            // Size to the viewport, even when hundreds of turns scroll horizontally.
+            void FitPlot() => plot.CustomMinimumSize = new(0, Mathf.Clamp(Mathf.Round(Size.X * 2 / 3), 260, 460));
+            Resized += FitPlot;
+            FitPlot();
+            axisRow.AddChild(metric);
+            metric.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        }
+        else verticalAxis.AddChild(metric);
         var scroll = new ScrollContainer
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -73,6 +105,18 @@ internal sealed partial class ChartPanel : VBoxContainer
         note.AddThemeFontSizeOverride("font_size", 14);
         legend.AddThemeConstantOverride("h_separation", 16);
 
+        if (fitColumn)
+        {
+            // The first draw knows the selected point's actual position including axis gutters.
+            void RevealPoint()
+            {
+                Canvas.Draw -= RevealPoint;
+                if (Canvas.SelectedX is float x && x > scroll.Size.X)
+                    scroll.SetDeferred(ScrollContainer.PropertyName.ScrollHorizontal, Mathf.RoundToInt(x - scroll.Size.X / 2));
+            }
+            Canvas.Draw += RevealPoint;
+            return;
+        }
         verticalAxis.Resized += LayoutVerticalAxis;
         metric.MinimumSizeChanged += LayoutVerticalAxis;
         if (metric is OptionButton picker)
@@ -113,7 +157,7 @@ internal sealed partial class ChartPanel : VBoxContainer
         // A change of axis can also change the chart type. Keep the selector
         // below the plot when switching between categories and a time series.
         bool nextPie = !mixedAxes && (data.Grouped || kind is ChartKind.Pie or ChartKind.Horizontal);
-        if (pie != nextPie)
+        if (!fitColumn && pie != nextPie)
         {
             pie = nextPie;
             metric.Reparent(pie ? axisRow : verticalAxis, false);
@@ -123,9 +167,9 @@ internal sealed partial class ChartPanel : VBoxContainer
                 axisRow.MoveChild(metric, 0);
             }
             else LayoutVerticalAxis();
-            MoveChild(axisRow, pie ? 1 : GetChildCount() - 1);
+            MoveChild(axisRow, pie ? (partSelector==null?1:2) : GetChildCount() - 1);
         }
-        verticalAxis.Visible = !pie && metric.Visible;
+        verticalAxis.Visible = !fitColumn && !pie && metric.Visible;
         if(verticalAxis.Visible)LayoutVerticalAxis();
         Canvas.SetData(data, kind);
         note.Text = data.Note;
@@ -138,13 +182,27 @@ internal sealed partial class ChartPanel : VBoxContainer
             legend.RemoveChild(entry);
             entry.QueueFree();
         }
+        if(ComparisonSelector?.Visible==true)
+        {
+            legend.Visible=false;
+            return;
+        }
         if(data.Grouped)
         {
+            if(partSelector!=null)return;
             legend.Visible=true;
             if(legend.GetParent()==this)MoveChild(legend,2);
             foreach(var point in data.Points.DistinctBy(p=>p.Key))
                 AddLegend(legend,Canvas,point.Label,Canvas.CategoryColor?.Invoke(point.Key)??Canvas.Accent,
                     Canvas.CategoryIcon?.Invoke(point.Key),point,limitName:legend.GetParent()==axisRow);
+            return;
+        }
+        if(partSelector==null && kind==ChartKind.Bars && Canvas.PartColor!=null && data.Points.FirstOrDefault(p=>p.Parts!=null)?.Parts is {} parts)
+        {
+            legend.Visible=true;
+            if(legend.GetParent()==this)MoveChild(legend,1);
+            legend.Alignment=FlowContainer.AlignmentMode.Center;
+            foreach(var part in parts)AddLegend(legend,Canvas,part.Label,Canvas.PartColor(part.Key),limitName:true);
             return;
         }
         legend.Visible = kind==ChartKind.Pie && data.CanUsePie || data.ComparisonName!=null && kind!=ChartKind.Boxplot;

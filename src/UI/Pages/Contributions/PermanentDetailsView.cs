@@ -52,7 +52,7 @@ internal sealed partial class ContributionPage
             bool nested=branch is {Parts.Count:>0};
             string title;
             if(face.FamilyOnly)title=ModText.Get("origin.unassigned");
-            else if(copies)title="#"+(parts.IndexOf(part)+1)+(face.FloorAddedToDeck is >0 and var floor?
+            else if(copies)title=ModText.Get("common.cardCopy",parts.IndexOf(part)+1)+(face.FloorAddedToDeck is >0 and var floor?
                 "  "+ModText.Get("origin.acquired",floor):"");
             else
             {

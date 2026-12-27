@@ -48,7 +48,10 @@ internal static class DamageCapture
         internal Creature? Dealer;
         internal decimal Raw;
         internal OrbCapture.OrbValueSample? OrbValue;
+        internal CardCapture.AttackInput? CardInput;
         internal Creature? RedirectFrom, RedirectTo;
+
+        internal static Creature OriginalEnemy(DamageResult result)=>OriginalTarget?.Invoke(result)??result.Receiver;
 
         internal Calculation? CalculationFor(DamageResult result)
         {
@@ -114,7 +117,8 @@ internal static class DamageCapture
                 Origins=source is PowerModel power?PowerOrigins(power):null,
                 ExtraTriggers=Frame is {Repeats:{} repeats} batch && ReferenceEquals(batch.Model,source)
                     ?repeats.Next():null,
-                OrbValue=OrbCapture.OrbValueFor(source,amount) };
+                OrbValue=OrbCapture.OrbValueFor(source,amount),
+                CardInput=CardCapture.InputFor(source,cardPlay,amount) };
         }
         // The game's async method has already captured the child execution context.
         private static void Finalizer(DamagePass? __state) => Pass.Value = __state;

@@ -137,13 +137,10 @@ internal sealed partial class ContributionPage
                 }
             },defaultOpen:paths.Count<=3 && payouts.Count<=6,viewState:sourceFolds,
                 headerRight:header,headerAction:amount.Action,local:true);
-            void UpdateAction(bool expanded)
-            {
+            void UpdateAction()=>
                 amount.Action.AccessibilityName=GameLabels.Damage+" "+value+"  "+toggle.AccessibilityName;
-                ReportHints.Set(amount.Action,ModText.Get(expanded?"common.collapse":"common.expand"));
-            }
-            UpdateAction(toggle.ButtonPressed);
-            toggle.Toggled+=UpdateAction;
+            UpdateAction();
+            toggle.Toggled+=_=>UpdateAction();
         }
 
         void AddEnd(HBoxContainer parent,OrbEnd? end,string fallback)

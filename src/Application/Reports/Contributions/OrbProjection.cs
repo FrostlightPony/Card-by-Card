@@ -36,28 +36,33 @@ internal static class OrbProjection
 
     // Two card variants may show different roles in the very same hit. Keep
     // their individual amounts, but count the hit only once in a combined row.
-    internal static decimal Overlap(IReadOnlyList<DeckContributions> cards,int round=0)
+    internal static decimal Overlap(IReadOnlyList<DeckContributions> cards,int round=0,
+        Action<BattleReport,HitReport,decimal>? onOverlap=null)
     {
         if(cards.Count<2)return 0;
         Dictionary<HitReport,decimal>? credited=null;
         HashSet<(HitReport,DarkChargePart)>? parts=null;
         decimal duplicate=0;
-        void Add(HitReport hit,decimal amount,DarkChargePart? part=null)
+        void Add(BattleReport battle,HitReport hit,decimal amount,DarkChargePart? part=null)
         {
             if(hit.OrbActivationId<=0 || round>0 && hit.Round!=round)return;
-            if(part!=null && !(parts??=[]).Add((hit,part))){duplicate+=amount;return;}
-            credited??=new();
-            decimal sum=credited.GetValueOrDefault(hit)+amount;
-            decimal actual=hit.Blocked+hit.HpLoss;
-            credited[hit]=Math.Min(sum,actual);
-            if(sum>actual)duplicate+=sum-actual;
+            if(part==null || (parts??=[]).Add((hit,part)))
+            {
+                credited??=new();
+                decimal sum=credited.GetValueOrDefault(hit)+amount;
+                credited[hit]=Math.Min(sum,hit.Blocked+hit.HpLoss);
+                amount=sum-credited[hit];
+            }
+            if(amount<=0)return;
+            duplicate+=amount;
+            onOverlap?.Invoke(battle,hit,amount);
         }
         foreach(var card in cards)
         {
-            foreach(var (_,hit,amount) in card.Row.DamageDetails)Add(hit,amount);
-            foreach(var (key,amount) in card.Triggered)Add(key.Item2,amount);
+            foreach(var (battle,hit,amount) in card.Row.DamageDetails)Add(battle,hit,amount);
+            foreach(var ((battle,hit),amount) in card.Triggered)Add(battle,hit,amount);
             foreach(var e in card.DamageOutcomes)
-                if(e.OutcomeHit is {} hit)Add(hit,e.Amount,e.ChargePart);
+                if(e.OutcomeHit is {} hit)Add(e.Battle,hit,e.Amount,e.ChargePart);
         }
         return duplicate;
     }
@@ -198,10 +203,10 @@ internal static class OrbProjection
 
     // Carry the activation through replay, autoplay and generation. Two different
     // plays can channel and evoke the very same orb for a single provider.
-    internal static IEnumerable<(string Metric,decimal Amount,int Activation)> Outcomes(IEnumerable<UtilityEffect> round)
+    internal static IEnumerable<(string Metric,decimal Amount,int Activation,BlockTrigger? Block)> Outcomes(IEnumerable<UtilityEffect> round)
     {
-        foreach(var group in round.GroupBy(e=>(e.Metric,Id:e.Orb?.Settlement?.Activation.Id??0)))
-            yield return (group.Key.Metric,group.Key.Id==0?group.Sum(e=>e.Amount):group.First().Amount,group.Key.Id);
+        foreach(var group in round.GroupBy(e=>(e.Metric,Id:e.Orb?.Settlement?.Activation.Id??0,Block:BlockTrigger.For(e))))
+            yield return (group.Key.Metric,group.Key.Id==0?group.Sum(e=>e.Amount):group.First().Amount,group.Key.Id,group.Key.Block);
     }
 
     // Orb hits generally carry the orb's identity, not the originating card's

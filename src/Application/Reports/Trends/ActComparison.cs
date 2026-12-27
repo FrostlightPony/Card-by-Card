@@ -138,7 +138,7 @@ internal sealed record ActComparison(int Number,List<BattleReport> Battles,bool 
                 if(!original.SourceIndices.Keys.Any(inAct.Contains))continue;
                 var samples=ContributionTrend.ReadSource(Battles,UtilitySource.For(owner,original.CardId,original),source,source.Effects)
                     .Where(s=>inAct.Contains(s.Battle)).ToList();
-                decimal Amount(HudMetric metric)=>samples.Where(s=>HudRanking.CardMetric(metric,s.Metric)).Sum(s=>s.Amount);
+                decimal Amount(HudMetric metric)=>HudRanking.CardEffects(source.Effects.Where(e=>inAct.Contains(e.Battle)),metric).Sum(e=>e.Amount);
                 result[i]=new(original.Played.Count(p=>inAct.Contains(p.Battle)),
                     samples.Where(s=>s.Metric==ContributionTrend.TotalDamage).Sum(s=>s.Amount),
                     Amount(HudMetric.CardAbsorbed),Amount(HudMetric.CardBlock),Amount(HudMetric.CardDraw),

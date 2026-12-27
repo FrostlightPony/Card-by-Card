@@ -156,7 +156,7 @@ internal static class ReportPalette
     {
         0=>Get("Player1"),1=>Get("Player2"),2=>Get("Player3"),3=>Get("Player4"),
         <0=>Unowned,
-        _=>ReportThemeCatalog.Category(displayedSeeds["Accent"],displayedSeeds["Background"],.125f+(seat-4)*.618034f)
+        _=>ReportThemeCatalog.PlayerColor(displayedSeeds["Accent"],displayedSeeds["Background"],seat)
     };
 
     // Common categories are generated once. Additional seats and sources use the

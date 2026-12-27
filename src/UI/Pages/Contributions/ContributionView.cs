@@ -32,10 +32,12 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         selectedCard=null;
         selectedUtilitySource=null;
         selectedDamageVariant=null;
+        selectedFamily=null;
     }
 
     internal void ResetDetails()
     {
+        familyDetailSelection.Reset();
         selectedCopy=selectedStage=null;
         selectedHit=selectedUtilityDetail=0;
         damageDetailSelection.Reset();
@@ -55,6 +57,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         selectedUtilityDetail=0;
         selectedCard=null;
         selectedDamageVariant=null;
+        selectedFamily=null;
         selectedHit=0;
     }
 
@@ -62,14 +65,14 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     {
         var source=(selectedUtilitySource,selectedDamageVariant,selectedCard,effectFilter,contributionOrigin);
         var sorts=(combinedSort,damageSortMode,blockSort);
-        var permanent=(selectedCopy,selectedStage);
+        var permanent=(selectedCopy,selectedStage,selectedFamily);
         var detail=damageDetailSelection;
         var damage=(detail.Battle,detail.Round,detail.AllRounds,detail.Play,selectedHit,hiddenDamageLegend);
         return ()=>
         {
             (selectedUtilitySource,selectedDamageVariant,selectedCard,effectFilter,contributionOrigin)=source;
             (combinedSort,damageSortMode,blockSort)=sorts;
-            (selectedCopy,selectedStage)=permanent;
+            (selectedCopy,selectedStage,selectedFamily)=permanent;
             (detail.Battle,detail.Round,detail.AllRounds,detail.Play,selectedHit,hiddenDamageLegend)=damage;
             detail.Requested=false;
             contributionTarget=null;
@@ -91,12 +94,40 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         BlockContribution.Total or "summon" or "summonLost" or "weakPrevented" or "damagePrevented" or
         "blockGained" or "blockAbsorbed" or "blockBonus" or "blockBonusAbsorbed" or
         "blockRetained" or "retainedAbsorbed" or OrbProjection.Gained or OrbProjection.Absorbed => Page.Block,
-        ContributionTrend.TotalDamage or ContributionTrend.IndirectDamage or "extraTriggers" or "allyTriggerDamage"=>Page.Damage,
+        ContributionTrend.TotalDamage or ContributionTrend.IndirectDamage or "effectiveDoom" or "extraTriggers" or "allyTriggerDamage"=>Page.Damage,
         var original when DeckContributions.IsDamage(original)=>Page.Damage,
         _=>Page.Utility
     };
 
     internal static string ContributionDestination(string metric)=>MetricPage(metric).ToString();
+
+    private bool SplitTrends=>overlay.ReportWidth>=(GameLabels.English?1500:1380);
+
+    // A closed list belongs to this visit. Never carry it over in view.json.
+    private const string RankingSection="sourceRanking";
+    internal void OpenSourceList()=>sourceFolds.Remove(RankingSection);
+
+    private VBoxContainer? SourceRanking(VBoxContainer parent,Func<string> metric,Control? sort)
+    {
+        VBoxContainer? ranking=null;
+        overlay.Section(parent,RankingSection,ModText.Get("contributions.sources"),body=>ranking=body,
+            viewState:sourceFolds,headerRight:overlay.Settings.GuideLink(metric,sort));
+        return ranking;
+    }
+
+    private (VBoxContainer Ranking,VBoxContainer Details,VBoxContainer? Trends) SourceColumns()
+    {
+        if(!SplitTrends)
+        {
+            var (left,right)=overlay.CreateColumns();
+            return(left,right,null);
+        }
+        // Leave the turn and play selectors enough room on smaller windows.
+        int rankingShare=overlay.ReportWidth>=1860?40:34;
+        var (ranking,plots,details)=ReportColumns.Statistics(overlay,"ContributionColumns","Ranking",
+            "ContributionTrends","Details",rankingShare,32,hideEmptyChart:true);
+        return(ranking,details,plots);
+    }
 
     internal string effectFilter="";
 
@@ -113,12 +144,21 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
 
         // A metric switch changes just this ranking and its details. Keep the
         // current range, source projection, player header and popup menus alive.
-        var buttons=new List<(Button Button,Page Mode,string Metric)>();
+        string owner=overlay.selectedPlayer??"";
+        bool totalsVisible=SplitTrends && battles.Count>0 && owner.Length>0;
+        var totals=totalsVisible && !overlay.rateRangeIncomplete?ContributionTotals.Read(battles,owner):[];
+        bool rate=overlay.preferences.ShowTurnRates;
+        int? turns=rate && totalsVisible && !overlay.rateRangeIncomplete?overlay.reports.TeamTurns(battles):null;
+        var buttons=new List<(Button Button,Page Mode,string Metric,ReportSelectionRow? Row)>();
         OptionButton? more=null;
         void MarkSelection()
         {
-            foreach(var (button,mode,metric) in buttons)
-                button.SetPressedNoSignal(overlay.page==mode && (mode!=Page.Utility || effectFilter==metric));
+            foreach(var (button,mode,metric,row) in buttons)
+            {
+                bool selectedTab=overlay.page==mode && (mode!=Page.Utility || effectFilter==metric);
+                button.SetPressedNoSignal(selectedTab);
+                row?.RefreshStyle(selectedTab);
+            }
             if(more==null)return;
             var active=overlay.page==Page.Utility?other.FirstOrDefault(m=>m.Key==effectFilter):null;
             if(active==null)
@@ -131,12 +171,14 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
                         if(group.IsItemChecked(i))group.SetItemChecked(i,false);
             }
             else more.Text=EffectMetrics.IsAppliedStacks(active.Key)?active.MenuLabel??active.Name:active.Name;
-            ReportHints.Set(more,active?.Name??"");
+            ReportHints.Set(more,active!=null && more.Text!=active.Name?active.Name:"");
             more.CustomMinimumSize=new(active==null?92:175,36);
         }
         void Select(Page mode,string metric="")
         {
-            if(overlay.page==mode && metric==effectFilter && overlay.DeckLinks.deckSource==null){MarkSelection();return;}
+            if(overlay.page==mode && metric==effectFilter && overlay.DeckLinks.deckSource==null &&
+                sourceFolds.GetValueOrDefault(RankingSection,true)){MarkSelection();return;}
+            OpenSourceList();
             bool local=mode is Page.Utility or Page.Block && overlay.page!=Page.CardComparison && overlay.DeckLinks.deckSource==null &&
                 !overlay.showUnplayedCard && battles.Count>0 && overlay.pendingDetailRefresh==null && !overlay.refreshRequested;
             overlay.page=mode;
@@ -165,9 +207,29 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         }
         void Tab(Page mode,string caption,string metric="",ReportChart.Choice? extra=null)
         {
-            var button=overlay.Navigation.ReportTab(extra!=null?"ContributionEffect":mode==Page.Contributions?"ContributionAll":
-                metric=="energy"?"PageEnergy":"Page"+mode,caption,
-                ()=>Select(mode,metric),compact:true,filter:true,persistent:false);
+            string name=extra!=null?"ContributionEffect":mode==Page.Contributions?"ContributionAll":
+                metric=="energy"?"PageEnergy":"Page"+mode;
+            if(totalsVisible && metric.Length>0 && extra==null)
+            {
+                string key=mode==Page.Block?"blockGained":metric;
+                decimal? total=totals.GetValueOrDefault(key);
+                string value=total is {} n?FormatContributionAmount(key,n,rate,turns):ModText.Get("follow.unknown");
+                var row=new ReportSelectionRow(caption+" "+value,false,false,()=>Select(mode,metric),horizontalPadding:12,flat:true);
+                row.Root.SizeFlagsHorizontal=Control.SizeFlags.ShrinkBegin;
+                var label=row.AddMetric(caption,UtilityMetricIcon(key,battles,owner),value,"ContributionTotal_"+key,18);
+                label.AutowrapMode=TextServer.AutowrapMode.Off;
+                label.AddThemeFontSizeOverride("font_size",17);
+                row.Action.Name=name;
+                row.SetSelected(false);
+                string hint=ModText.Get("contributions."+key+"Hint");
+                if(rate && total is {} amount)
+                    hint+="\n"+(turns is >0?AverageHint(ModText.Get("rates.perTurn"),amount,turns.Value):RateHint(turns));
+                ReportHints.Set(row.Action,hint);
+                buttons.Add((row.Action,mode,metric,row));
+                tabs.AddChild(row.Root);
+                return;
+            }
+            var button=overlay.Navigation.ReportTab(name,caption,()=>Select(mode,metric),compact:true,filter:true,persistent:false);
             if(metric.Length>0)
             {
                 button.Icon=extra?.Icon??UtilityMetricIcon(metric,battles,overlay.selectedPlayer??"");
@@ -179,19 +241,19 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
                     button.SetMeta("metric",metric);
                     button.ClipText=true;
                     button.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis;
-                    ReportHints.Set(button,extra.Name);
+                    ReportHints.WhenClipped(button);
                     width=Math.Min(210,width);
                 }
                 button.CustomMinimumSize=new(width,40);
             }
-            buttons.Add((button,mode,metric));
+            buttons.Add((button,mode,metric,null));
             tabs.AddChild(button);
         }
         Tab(Page.Contributions,ModText.Get("navigation.allContributions"));
         Tab(Page.Damage,overlay.Navigation.PageName(Page.Damage),"damage");
         Tab(Page.Block,overlay.Navigation.PageName(Page.Block),BlockContribution.Total);
         Tab(Page.Utility,ModText.Get("contributions.draw"),"draw");
-        Tab(Page.Utility,MetricName("energy"),"energy");
+        Tab(Page.Utility,totalsVisible?GameLabels.Energy:MetricName("energy"),"energy");
         if(other.Count==1)
         {
             var only=other[0];
@@ -200,6 +262,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         else if(other.Count>1)
         {
             more=ReportSortPicker.Create("MoreContributionEffects");
+            ReportHints.WhenClipped(more);
             more.AddThemeFontSizeOverride("font_size",18);
             more.AddThemeConstantOverride("icon_max_width",20);
             more.ExpandIcon=true;
@@ -256,7 +319,8 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         "goldGained" or "goldLost" or "goldBonus" or "goldDenied" or "shopSaved" or "shopSurcharge" or "restock" or
         "restockBought" or "relicGained" or "relicRemoved" or "relicMelted" or "relicFlashes" or "potionGained" or
         "potionRefused" or "potionGuaranteed" or "potionSlotsGained" or "potionSlotsLost"=>("items","goldGained"),
-        "enemyBlock" or "enemyHeal" or "stun" or "extraTurn" or "extraHit" or "playBlocked" or "playLimitTurn" or "blockRemoved" or "powerStacksAdded" or
+        "enemyBlock" or "enemyHeal" or "stun" or "extraTurn" or "extraHit" or "extraTargets" or "extraTargetDamage" or
+        "playBlocked" or "playLimitTurn" or "blockRemoved" or "powerStacksAdded" or
         "powerStacksReduced" or "forge" or "arrowShot" or "arrowImpaled" or "arrowDislodged" or "melodyCho" or
         "melodyWah" or "melodyKi"=>("combat","plays"),
         "rewardReroll" or "rewardRerolled" or "rewardOffered" or "rewardClaimed" or "freeTravel" or "eventOption" or "eventOptionUsed" or "rewardPool" or
@@ -273,7 +337,6 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         contributionOrigin="all";
         overlay.Navigation.SelectPlayer(owner);
         overlay.Navigation.SetPage(destination);
-        overlay.preferences.Sections[destination==Page.Damage?"cards":"utilitySources"]=true;
     }
 
     internal void OpenContributionSource(UtilitySource source,Page destination,bool rememberSource=false)
@@ -285,8 +348,6 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         overlay.DeckLinks.SelectContributionIdentity(source,null);
         overlay.showUnplayedCard=true;
         overlay.DeckLinks.revealDeckSource=true;
-        foreach(string section in new[]{"cards","hit","utilitySources","utilityOtherSources","utilityRelics","relicDamageSources"})
-            overlay.preferences.Sections[section]=true;
     }
 
     internal OptionButton ContributionSortPicker(string name,string selected,IEnumerable<(string Key,string Label)> choices,
@@ -311,7 +372,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         };
 
     private static decimal? ContributionSortValue(decimal amount,bool rate,int? turns)
-        =>!rate?amount:turns is >0?amount/turns.Value:null;
+        =>rate?CardPerformance.Rate(amount,turns):amount;
 
     internal static string FormatContributionAmount(string metric,decimal amount,bool rate,int? turns)
         =>rate?RateText(metric,amount,turns):UtilityAmount(metric,amount);
@@ -354,12 +415,16 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     internal sealed record ContributionSource(UtilitySource Source,DeckContributions? Card,List<UtilityEffect> Effects,
         Dictionary<string,decimal> Totals)
     {
+        internal List<ContributionSource>? Family {get;init;}
         internal BlockContribution Block {get;}=BlockContribution.For(Source,Effects,Totals);
         internal List<CardPerformance.PlayedSource>? SharedSources {get;init;}
         internal CardBreakdown? Damage {get; init;}
         internal (decimal Direct,decimal Bonus) RelicDamage {get; init;}
         internal decimal Dealt=>Card?.TotalDamage??Damage?.Total??RelicDamage.Direct;
+        internal decimal DoomStacks=>Totals.GetValueOrDefault(EffectMetrics.DoomStacks);
         internal decimal Provided=>Damage?.Provided??RelicDamage.Bonus;
+        internal IEnumerable<KeyValuePair<string,decimal>> OutcomeBonuses=>
+            Totals.Where(pair=>pair.Value!=0 && GeneratedOutcomes.OriginalMetric(pair.Key)=="bonus");
     }
 
     internal static ContributionSource CardSource(string owner,DeckContributions card)=>
@@ -413,9 +478,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
             var damage=relic==default && !cardIds.Contains(source.Id)
                 ?CardBreakdown.ForBattles(owner,source.Id,battles):null;
             var extra=ContributionTrend.AdditionalDamage(source,null,recorded).ToList();
-            if(damage!=null)
-                foreach(var e in extra)
-                    damage.OutcomeDamage[e.Metric]=damage.OutcomeDamage.GetValueOrDefault(e.Metric)+e.Amount;
+            if(damage!=null)damage.AddOutcomes(extra);
             else relic.Direct+=extra.Sum(e=>e.Amount);
             rows.Add(new(source,null,recorded,OrbProjection.Totals(recorded))
             {
@@ -432,11 +495,22 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     private ContributionSource? SelectedContribution(List<ContributionSource> rows,List<ContributionSource> all)
     {
         if(overlay.DeckLinks.deckSource!=null && all.Find(row=>ReferenceEquals(row.Card,overlay.DeckLinks.deckSource)) is {} deck)return deck;
+        if(selectedFamily is {} family)
+        {
+            var members=rows.Where(family.Contains).ToList();
+            if(members.Count>1)return CombinedSource(members);
+            selectedFamily=null;
+            if(members.Count==1)return members[0];
+        }
         if(selectedDamageVariant!=null && all.Find(row=>ContributionDefinition(row)==selectedDamageVariant) is {} exact)
             return exact;
         if(selectedUtilitySource is {} source &&
             (rows.Find(row=>row.Source==source)??all.Find(row=>row.Source==source)) is {} selected)return selected;
-        return rows.Find(row=>row.Source.Id==selectedCard)??rows.FirstOrDefault();
+        if(rows.Find(row=>row.Source.Id==selectedCard) is {} match)return match;
+        var first=rows.FirstOrDefault();
+        if(first?.Card==null)return first;
+        var group=rows.Where(FamilyChoice.For(first).Contains).ToList();
+        return group.Count>1?CombinedSource(group):first;
     }
 
     private static (string Key,string Label)[] ContributionMetrics() =>
@@ -451,14 +525,8 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     {
         "damage"=>row.Dealt,
         "bonus"=>row.Provided,
-        BlockContribution.Total=>row.Block.Equivalent,
-        "blockGained"=>row.Block.Gained,
-        "blockAbsorbed"=>row.Block.Absorbed,
-        "damagePrevented"=>row.Block.Prevented,
-        "summon"=>row.Block.Summoned,
-        "summonLost"=>row.Block.Sacrificed,
         "plays"=>row.Card?.Row.Plays??0,
-        _=>row.Totals.GetValueOrDefault(metric)
+        _=>row.Block.Amount(metric)??row.Totals.GetValueOrDefault(metric)
     };
 
     internal void DrawCardComparison(List<BattleReport> battles,string owner,List<ContributionSource> sources,
@@ -500,11 +568,11 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     }
 
     internal ChartPanel ComparisonChart(List<BattleReport> battles,string owner,string key,string axis,Func<string,string,ChartData> query,
-        Func<string,Color> color)
+        Func<string,Color> color,bool fitColumn=false)
     {
         var metrics=ContributionMetrics().Select(m=>new ReportChart.Choice(m.Key,m.Label,UtilityMetricIcon(m.Key,battles,owner))).ToList();
         return ReportChart.Create(metrics,[new(axis=="chart.cards"?"cards":"sources",ModText.Get(axis),UtilityMetricIcon("cards",battles,owner),Categorical:true)],
-            query,N,TrendState(key,ChartKind.Bars),allowBoxplot:false,categoryColor:color);
+            query,N,TrendState(key,ChartKind.Bars),allowBoxplot:false,categoryColor:color,fitColumn:fitColumn);
     }
 
     internal void DrawCombinedContributions(List<BattleReport> battles,List<StatEntry> entries,List<ContributionSource> all)
@@ -539,15 +607,15 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         rows=SortReportRows(rows,combinedSort,row=>ContributionName(battles,row),Rank).ToList();
         var tree=new CardDetails.GeneratedContributionRows(all,rows);
         var selected=SelectedContribution(tree.Roots,rows);
-        var (left,right)=overlay.CreateColumns();
-        overlay.Section(left,"combinedSources",ModText.Get("contributions.sources"),host=>
+        var (left,right,trends)=SourceColumns();
+        if(SourceRanking(left,()=>combinedSort is "" or "name" or "damage"?"totalDamage":combinedSort,sort) is {} host)
         {
             host.Name="ContributionRanking";
             overlay.CardDetails.DrawRankedFamilies(host,tree,battles,selected,DrawRow,combinedSort);
             if(rows.Count==0)Text(host,ModText.Get("utility.noPlaysOrUtilityEffectsRecorded"),true);
-        },headerRight:sort);
+        }
         if(contributionOrigin=="all" && !IsAverage(combinedSort))overlay.Rooms.DrawRangeRoomCards(left,battles,owner);
-        if(selected!=null)DrawContributionDetails(right,battles,entries,selected);
+        if(selected!=null)DrawContributionDetails(right,battles,entries,selected,trends);
 
         Button DrawRow(VBoxContainer list,ContributionSource row)
         {
@@ -557,6 +625,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     }
 
     internal string ContributionName(List<BattleReport> battles,ContributionSource row,bool withBadges=false) =>
+        row.Family is {} family?FamilyTitle(battles,family):
         row.Card is {} card?DamageName(battles,row.Source.Id,card.Row)+CardQualifier(card.Row,withBadges):UtilityName(battles,row.Source)+
             (row.SharedSources is {Count:>0}?"  "+ModText.Get("origin.combined"):"");
 
@@ -593,13 +662,18 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     internal (bool Rate,int? Turns) ContributionRate(List<BattleReport> battles,ContributionSource row)
     {
         if(!overlay.preferences.ShowTurnRates)return (false,null);
-        return (true,row.Card is {} card?overlay.CardTurns(battles,card.Row):overlay.rateRangeIncomplete?null:overlay.reports.TeamTurns(battles));
+        if(row.Card is {} card)return (true,overlay.CardTurns(battles,card.Row));
+        if(row.Family is {} group)return (true,FamilyTurns(battles,group));
+        if(overlay.rateRangeIncomplete)return (true,null);
+        return (true,RelicProjection.RangeId(battles,row.Source.Owner,row.Source.Id) is {} relic
+            ?RelicProjection.HeldTurns(battles,row.Source.Owner,relic):overlay.reports.TeamTurns(battles));
     }
 
-    private void SelectContributionSource(ContributionSource row,bool refresh=true)
+    private void SelectContributionSource(ContributionSource row,bool refresh=true,FamilyChoice? family=null)
     {
-        if(!ReferenceEquals(overlay.DeckLinks.deckSource,row.Card))overlay.DeckLinks.deckSource=null;
+        if(family!=null || !ReferenceEquals(overlay.DeckLinks.deckSource,row.Card))overlay.DeckLinks.deckSource=null;
         overlay.DeckLinks.SelectContributionIdentity(row.Source,row.Card);
+        selectedFamily=family;
         if(overlay.DeckLinks.deckSource!=null && ReferenceEquals(overlay.DeckLinks.deckSource,row.Card))overlay.DeckLinks.deckSourceManualPick=true;
         if(refresh)overlay.refreshRequested=true;
     }
@@ -624,6 +698,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         }
         if(row.RelicDamage.Direct>0)damage.Add(("damage",GameLabels.Damage,Value("damage",row.RelicDamage.Direct)));
         if(row.RelicDamage.Bonus>0)damage.Add(("bonus",ModText.Get("sort.provided"),Value("bonus",row.RelicDamage.Bonus)));
+        foreach(var (key,amount) in row.OutcomeBonuses)damage.Add((key,MetricName(key),Value(key,amount)));
         for(int i=0;i<damage.Count;i++)
         {
             var (kind,name,value)=damage[i];

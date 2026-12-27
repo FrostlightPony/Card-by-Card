@@ -3,9 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using CombatStatistics.Core;
 using Godot;
-using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Models;
-using MegaCrit.Sts2.Core.Localization;
 using static CombatStatistics.UI.CombatReportOverlay;
 using static CombatStatistics.UI.MetricPresentation;
 using static CombatStatistics.UI.ReportLabels;
@@ -85,7 +83,7 @@ internal sealed partial class RoomPage
         return menu;
     }
 
-    internal static Button RoomMenuButton(HFlowContainer menu,string name,string label,bool selected,Action choose)
+    internal static Button RoomMenuButton(Container menu,string name,string label,bool selected,Action choose)
     {
         var button=ActionButton(label,choose);
         button.Name=name;
@@ -156,7 +154,7 @@ internal sealed partial class RoomPage
 
     internal static VBoxContainer DrawOffer(HFlowContainer line,ShopOffer offer,float width,bool bought,
         bool showPrice=true,string status="",Texture2D? icon=null,string note="",string character="",bool textOption=false,OfferProvider? provider=null,IReadOnlyList<OfferProvider>? generation=null,
-        Button? choiceToggle=null)
+        Button? tileAction=null,bool compactCard=false)
     {
         var tile=new PanelContainer {Name="Offer_"+offer.Slot.Replace('/','_'),CustomMinimumSize=new Vector2(width,0),
             SizeFlagsVertical=Control.SizeFlags.ShrinkCenter};
@@ -177,18 +175,18 @@ internal sealed partial class RoomPage
             ?ItemDescription(offer.ModelId):"";
         void SetHint(string caption,string action="")
         {
-            Control target=choiceToggle??(Control)tile;
+            Control target=tileAction??(Control)tile;
             target.AccessibilityName=caption;
             target.AccessibilityDescription=status;
-            if(choiceToggle!=null)
+            if(tileAction!=null)
             {
-                action=ModText.Get(choiceToggle.ButtonPressed?"choice.collapse":"choice.expand");
-                choiceToggle.Flat=true;
-                choiceToggle.MouseDefaultCursorShape=Control.CursorShape.PointingHand;
+                action=tileAction.ToggleMode?ModText.Get(tileAction.ButtonPressed?"choice.collapse":"choice.expand"):caption;
+                tileAction.Flat=true;
+                tileAction.MouseDefaultCursorShape=Control.CursorShape.PointingHand;
                 var blank=new StyleBoxEmpty();
                 foreach(string style in new[]{"normal","pressed","hover","hover_pressed"})
-                    choiceToggle.AddThemeStyleboxOverride(style,blank);
-                tile.AddChild(choiceToggle);
+                    tileAction.AddThemeStyleboxOverride(style,blank);
+                tile.AddChild(tileAction);
             }
             if(action.Length>0)
             {
@@ -198,7 +196,7 @@ internal sealed partial class RoomPage
             }
             ReportHints.Set(target,action.Length>0 && effect.Length>0?action+"\n"+effect:action+effect);
         }
-        if(choiceToggle!=null)status=(choiceToggle.ButtonPressed?"▾ ":"▸ ")+status;
+        if(tileAction?.ToggleMode==true)status=(tileAction.ButtonPressed?"▾ ":"▸ ")+status;
         if(textOption)
         {
             tile.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
@@ -221,31 +219,25 @@ internal sealed partial class RoomPage
         var saved=offer.Card??(isCard?new DeckCardSnapshot{CardId=offer.ModelId,Name=offer.Name,UpgradeLevel=offer.UpgradeLevel}:null);
         string title=offer.Kind=="choice"?offer.Name:isCard?UtilityCardName(saved,offer.ModelId,offer.UpgradeLevel):
             offer.Kind=="removal"?GameLabels.NativeTerm("merchant_room", "MERCHANT.cardRemovalService.title"):ModelLabel(offer.Kind.ToUpperInvariant(),offer.ModelId,offer.Name);
-        var size=new Vector2(width-8,isCard?(width-8)*1.35f:Math.Min(78,width*.70f));
+        var size=new Vector2(width-8,isCard && !compactCard?(width-8)*1.35f:Math.Min(78,width*.70f));
         var face=new Control {Name="Face",Size=size,CustomMinimumSize=size,ClipContents=true,MouseFilter=Control.MouseFilterEnum.Ignore};
         column.AddChild(face);
         if(offer.Kind=="choice" && icon==null)face.Hide();
         bool native=false;
         bool unknownMadScience=offer.ModelId=="CARD.MAD_SCIENCE" && string.IsNullOrEmpty(saved?.NativeCardJson);
-        if(isCard && !unknownMadScience)
+        if(isCard && !compactCard && saved!=null && saved.CardId==offer.ModelId && !unknownMadScience)
         {
             try
             {
-                if(RoomModel(offer.ModelId) is CardModel model && (GameCard(model) || saved?.ExternalModel==true &&
-                    (saved.PortraitHash.Length>0 || saved.PortraitPath.Length>0)))
+                var restored=NativeCardFace.Restore(saved);
+                unknownMadScience=offer.ModelId=="CARD.MAD_SCIENCE" && restored==null;
+                if(restored is {HasKnownPortrait:true})
                 {
-                    var card=NativeCardFace.Restore(saved!,LocManager.Instance?.Language);
-                    unknownMadScience=offer.ModelId=="CARD.MAD_SCIENCE" && card==null;
-                    if(card!=null && (GameCard(card) || GameLabels.ArchivedPortrait(saved!)!=null))
-                    {
-                        var preview=NativeCardFace.Create(face,card);
-                        if(!GameCard(card) && preview.GetNodeOrNull<TextureRect>("%Portrait") is {} image)
-                            image.Texture=RecordedCardArt(saved,offer.ModelId);
-                        face.Resized+=()=>NativeCardFace.Fit(preview,face.Size);
-                        if(saved!.UpgradeLevel>=0)ReportInspection.BindCardInspection(tile,tile,()=>card,()=>saved);
-                        title=card.Title;
-                        native=true;
-                    }
+                    var preview=restored.Create(face);
+                    face.Resized+=()=>NativeCardFace.Fit(preview,face.Size);
+                    if(saved.UpgradeLevel>=0)ReportInspection.BindCardInspection(tile,tile,()=>restored,()=>saved);
+                    title=preview.Model?.Title??title;
+                    native=true;
                 }
             }
             catch(Exception e){GD.PushWarning("[CombatStatistics] Shop card "+offer.ModelId+": "+e.Message);}
@@ -261,12 +253,12 @@ internal sealed partial class RoomPage
                 if(isCard)face.CustomMinimumSize=new(size.X,size.X*.74f);
             }
             else if(isCard)face.Hide();
-            var caption=ShelfText(title,16);
+            var caption=ShelfText(tileAction is {ToggleMode:false}?title+"  ›":title,16);
             caption.AutowrapMode=TextServer.AutowrapMode.WordSmart;
             column.AddChild(caption);
-            if(isCard && !unknownMadScience && saved is {DescriptionText.Length:>0})
+            if(isCard && !compactCard && !unknownMadScience && saved is {DescriptionText.Length:>0})
             {
-                effect=StringHelper.StripBbCode(saved.DescriptionText);
+                effect=CardDescriptionText(saved.DescriptionText);
                 var description=ShelfText(effect,15);
                 description.AutowrapMode=TextServer.AutowrapMode.WordSmart;
                 description.MaxLinesVisible=4;
@@ -294,7 +286,11 @@ internal sealed partial class RoomPage
             {
                 int original=receipt.PriceChanges[0].Before;
                 var changes=string.Join("\n",receipt.PriceChanges.Select(s=>ModelLabel("RELIC",s.Source,s.Source)+"  "+s.Before+" → "+s.After));
-                string hint=ModText.Get("shop.settledPrice",original,offer.Price)+"\n"+changes;
+                string hint=ModText.Get("shop.settledPrice",original,receipt.Price);
+                if(original!=receipt.Price)
+                    hint+="\n"+N(Math.Max(original,receipt.Price))+" − "+N(Math.Min(original,receipt.Price))+
+                        " = "+N(Math.Abs(original-receipt.Price));
+                hint+="\n"+changes;
                 ReportMetricBadge.Add(priceLine,"OriginalPrice",coin,N(original),18,hint);
                 priceLine.AddChild(ShelfText("→",18));
                 ReportMetricBadge.Add(priceLine,"Price",coin,N(receipt.Price),18,hint);
@@ -304,7 +300,7 @@ internal sealed partial class RoomPage
                     column.AddChild(savings);
                     string metric=original>receipt.Price?"shopSaved":"shopSurcharge";
                     CardDetails.AddMetricBadges(savings,[(metric,MetricName(metric),(original>receipt.Price?"−":"+")+N(Math.Abs(original-receipt.Price)))],[],"",
-                        nodeName:"ShopSavings",explanation:changes);
+                        nodeName:"ShopSavings",explanation:hint);
                 }
             }
             else
@@ -323,7 +319,7 @@ internal sealed partial class RoomPage
             detail.AutowrapMode=TextServer.AutowrapMode.WordSmart;
             column.AddChild(detail);
         }
-        if(!isCard)ReportInspection.BindSourceInspection(choiceToggle??(Control)tile,offer.ModelId,tile:tile,art:icon);
+        if(!isCard || compactCard)ReportInspection.BindSourceInspection(tileAction??(Control)tile,offer.ModelId,saved,tile:tile,art:icon);
         else if(!native && saved is {ExternalModel:true} or {DescriptionText.Length:>0})
             ReportInspection.BindSourceInspection(tile,offer.ModelId,saved);
         SetHint(title,ReportInspection.InspectHint(tile));

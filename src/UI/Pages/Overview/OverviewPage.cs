@@ -17,35 +17,35 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
         List<RouteNavigation.RouteStop> activities,decimal unknown)
     {
         bool solo=players.Count==1;
-        if(solo)
+        if(solo && overlay.Accolades.PlayerBadge(players[0].Id,overlay.ReportWidth<1300?32:180) is {} award)
         {
-            DrawSoloScore(players[0],entries);
-            if(overlay.Accolades.PlayerBadge(players[0].Id,overlay.ReportWidth<1300?32:180) is {} award)
-            {
-                overlay.Accolades.soloAwardHost.Visible=true;
-                overlay.Accolades.soloAwardHost.AddChild(award);
-            }
+            overlay.Accolades.soloAwardHost.Visible=true;
+            overlay.Accolades.soloAwardHost.AddChild(award);
         }
-        var (first,second,chart)=OverviewColumns(overlay.content,"PlayerStatisticsColumns",
-            solo?"OverviewRanking":"OverviewPlayers",solo?"OverviewChart":"OverviewRanking","OverviewChart",true,solo);
-        var sourceColumn=solo?first:second;
-        if(!solo)DrawScores(first);
-        if(overlay.selectedPlayer is {} statsOwner && chart!=null)
+        var (first,chart,sourceColumn)=ReportColumns.Statistics(overlay,"PlayerStatisticsColumns",
+            solo?"OverviewMetrics":"OverviewPlayers","OverviewChart","OverviewRanking",solo?22:26,solo?43:38);
+        Action? changeMetric=null;
+        if(solo)DrawSoloMetrics(first,players[0].Id,entries,()=>changeMetric?.Invoke());
+        else DrawScores(first);
+        if(overlay.selectedPlayer is {} statsOwner)
         {
-            VBoxContainer? sourceBody=null;
-            overlay.Section(sourceColumn,"leadingDamageSources",ModText.Get("overview.leadingDamageSources"),g=>
-            {
-                sourceBody=g;
-                g.Name="OverviewSources_"+statsOwner;
-            });
-            var chartBody=new VBoxContainer();
+            var chartBody=new VBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};
             chart.AddChild(chartBody);
+            var details=new VBoxContainer {Name="OverviewSources_"+statsOwner};
+            sourceColumn.AddChild(details);
             void UpdateSources(List<StatEntry> current)
             {
-                if(sourceBody!=null)HudRankings.ClearHudRows(sourceBody);
+                entries=current;
                 HudRankings.ClearHudRows(chartBody);
-                DrawLeadingSources(sourceBody,chartBody,range,statsOwner,current);
+                HudRankings.ClearHudRows(details);
+                if(solo && soloMetric==HudMetric.None)
+                {
+                    var list=SoloSources(details,false);
+                    DrawLeadingSources(list,chartBody,range,statsOwner,current);
+                }
+                else DrawPlayerTrend(chartBody,details,range,players,statsOwner,current,solo?soloMetric:overviewMetric);
             }
+            changeMetric=()=>UpdateSources(entries);
             UpdateSources(entries);
             var updateScores=overlay.refreshPlayerStatistics;
             overlay.refreshPlayerStatistics=(scores,current)=>
@@ -79,10 +79,14 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
             {
                 overviewMetric=OverviewMetrics[(int)index];
                 redraw?.Invoke();
+                changeMetric?.Invoke();
             };
             overlay.Section(scores,"players",ModText.Get("overview.playerRanking"),g=>redraw=Players(g,range,players,entries,
                 range.Count==1 && ReferenceEquals(range[0],ModRuntime.Current)?LivePlayerScores(range[0]):overlay.reports.PlayerScores(entries)),
-                viewState:overviewFolds,headerRight:picker);
+                viewState:overviewFolds,headerRight:overlay.Settings.GuideLink(()=>overviewMetric switch
+                {
+                    HudMetric.Contribution=>"contribution",HudMetric.Absorbed=>"blockAbsorbed",_=>"damage"
+                },picker));
         }
     }
 
@@ -112,6 +116,8 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
     internal void ResetReport()
     {
         overviewMetric=HudMetric.Contribution;
+        soloMetric=HudMetric.Damage;
+        plotPlayers.Clear();
         overviewFolds.Clear();
         showBattleRewards=!overlay.Route.AggregateRange;
     }
@@ -145,16 +151,57 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
         return liveScores;
     }
 
-    private void DrawSoloScore(PlayerReport player,List<StatEntry> entries)
+    private HudMetric soloMetric=HudMetric.Damage;
+
+    private VBoxContainer? SoloSources(VBoxContainer parent,bool block)
+    {
+        VBoxContainer? list=null;
+        string key=block?"leadingBlockSources":"leadingDamageSources";
+        overlay.Section(parent,key,ModText.Get("overview."+key),body=>list=body,
+            headerRight:overlay.Settings.GuideLink(()=>block?"blockAbsorbed":"damage"));
+        return list;
+    }
+
+    private void DrawSoloMetrics(VBoxContainer host,string owner,List<StatEntry> entries,Action changed)
     {
         overlay.soloBlock.Visible=true;
-        void Refresh(List<StatEntry> current)
+        ReportColumns.StatisticsHeading(host,overlay);
+        var choices=new Dictionary<HudMetric,ReportSelectionRow>();
+        void Select(HudMetric mode)
         {
-            string absorbed=N(Sum(current.Where(e=>e.PlayerId==player.Id),"blockAbsorbed"));
+            soloMetric=mode;
+            foreach(var (key,row) in choices)
+            {
+                row.SetSelected(key==mode);
+                row.RefreshStyle(key==mode);
+            }
+            changed();
+        }
+        foreach(var mode in new[]{HudMetric.Damage,HudMetric.Absorbed,HudMetric.None})
+        {
+            bool compare=mode==HudMetric.None;
+            string title=compare?ModText.Get("overview.compareSources"):OverviewTitle(mode);
+            var entry=new ReportSelectionRow(title,false,soloMetric==mode,()=>Select(mode),horizontalPadding:12,flat:true);
+            entry.SetSelected(soloMetric==mode);
+            entry.Action.Name=compare?"CompareSources":"Solo"+mode;
+            if(compare)entry.AddTitle(title,ReportIcons.Line("bars",ReportPalette.Ink));
+            else
+            {
+                entry.AddMetric(title,HudWorkspace.RankingIcon(mode),"","SoloValue"+mode);
+                ReportHints.Set(entry.Action,ModText.Get(mode==HudMetric.Damage?"contributions.damageHint":"guide.blocked"),beside:true);
+            }
+            choices.Add(mode,entry);
+            host.AddChild(entry.Root);
+        }
+        void Refresh(Dictionary<string,PlayerScore> scores,List<StatEntry> current)
+        {
+            string absorbed=N(Sum(current.Where(e=>e.PlayerId==owner),"blockAbsorbed"));
+            choices[HudMetric.Damage].MetricValue!.Text=N(scores.GetValueOrDefault(owner).Dealt);
+            choices[HudMetric.Absorbed].MetricValue!.Text=absorbed;
             ReportMetricBadge.SetValue(overlay.blockValue,absorbed,GameLabels.BlockAbsorbed+" "+absorbed);
         }
-        Refresh(entries);
-        overlay.refreshPlayerStatistics=(_,current)=>Refresh(current);
+        Refresh(overlay.reports.PlayerScores(entries),entries);
+        overlay.refreshPlayerStatistics=Refresh;
         overlay.FitPlayerHeader();
     }
 
@@ -165,37 +212,31 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
 
     private Action Players(VBoxContainer host,List<BattleReport> range,List<PlayerReport> players,List<StatEntry> entries,Dictionary<string,PlayerScore> scores)
     {
-        var rows=new Dictionary<string,(HBoxContainer Line,Button? Award,Label Value,VBoxContainer Bar)>();
+        var rows=new Dictionary<string,(PanelContainer Line,Button? Award,Label Value,VBoxContainer Bar)>();
         foreach(var player in players)
         {
             string id=player.Id;
-            var line=new HBoxContainer();
-            host.AddChild(line);
-            var name=ActionButton(MemberName(players,player),()=>overlay.Navigation.SelectPlayer(id));
-            name.Name="StatisticsPlayer_"+id;
-            name.Alignment=HorizontalAlignment.Left;
-            name.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
-            ReportNavigation.StyleRankingRow(name);
-            name.Icon=overlay.CharacterPortrait(player.CharacterId);
-            name.ExpandIcon=name.Icon!=null;
-            name.AddThemeConstantOverride("icon_max_width",34);
-            name.ClipText=true;
-            ReportHints.Set(name,name.Text);
-            line.AddChild(name);
-            var award=overlay.Accolades.PlayerBadge(id,overlay.ReportWidth<1450?32:138,'O');
-            if(award!=null)line.AddChild(award);
-            var value=ReportMetricBadge.Add(line,"PlayerValue",HudWorkspace.RankingIcon(overviewMetric),"",22,open:()=>
+            string name=MemberName(players,player);
+            var entry=new ReportSelectionRow(name,false,overlay.selectedPlayer==id,()=>overlay.Navigation.SelectPlayer(id),
+                horizontalPadding:10,flat:true);
+            entry.Action.Name="StatisticsPlayer_"+id;
+            host.AddChild(entry.Root);
+            var award=overlay.Accolades.PlayerBadge(id,32,'O');
+            var info=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+            entry.AddTitle(name,overlay.CharacterPortrait(player.CharacterId),iconSize:new(40,40),belowTitle:info);
+            if(award!=null)entry.Content.AddChild(award);
+            var value=ReportMetricBadge.Add(info,"PlayerValue",HudWorkspace.RankingIcon(overviewMetric),"",22,open:()=>
             {
                 bool block=overviewMetric==HudMetric.Absorbed;
                 overlay.Contribution.OpenContributionRanking(id,block?Page.Block:Page.Damage);
                 if(block)overlay.Contribution.SortByAbsorbedBlock();
                 else overlay.Contribution.ResetDamageSort();
-            },emphasized:true);
-            value.AddThemeColorOverride("font_color",ReportPalette.Ink);
-            value.GetParent<Control>().GetParent<Control>().SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
+            });
+            value.ThemeTypeVariation=ReportMetricBadge.PrimaryValue;
+            value.AddThemeColorOverride("font_color",ReportPalette.Accent);
             var bar=SegmentedBar.Create(1,[]);
             host.AddChild(bar);
-            rows.Add(id,(line,award,value,bar));
+            rows.Add(id,(entry.Root,award,value,bar));
         }
 
         void Draw()
@@ -273,16 +314,18 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
     }
 
     private void DrawLeadingSources(VBoxContainer? host,VBoxContainer? chart,List<BattleReport> battles,string owner,List<StatEntry> entries,
-        List<(string Id,decimal Damage)>? sources=null)
+        List<(string Id,decimal Amount)>? sources=null,bool block=false)
     {
-        sources??=LeadingDamage.Read(entries,owner);
+        string key=block?"blockAbsorbed":"damage";
+        var destination=block?Page.Block:Page.Damage;
+        sources??=LeadingSources.Read(entries,owner,key);
         if(sources.Count==0)
         {
-            if(host!=null)Text(host,ModText.Get("common.noDamageRecorded"),true);
+            if(host!=null)Text(host,ModText.Get(block?"team.noRecords":"common.noDamageRecorded"),true);
             return;
         }
-        var leaders=sources.Take(LeadingDamage.Limit).ToList();
-        decimal totalOutput=sources.Sum(e=>e.Damage);
+        var leaders=sources.Take(LeadingSources.Limit).ToList();
+        decimal totalOutput=sources.Sum(e=>e.Amount);
         var targets=leaders.ToDictionary(source=>source.Id,source=>
         {
             string? relic=battles.Select(b=>RelicProjection.Id(b,owner,source.Id)).FirstOrDefault(id=>id!=null);
@@ -293,10 +336,10 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
         });
         void Open(string id)
         {
-            if(id=="remainingSources"){overlay.Contribution.OpenContributionRanking(owner,Page.Damage);return;}
+            if(id=="remainingSources"){overlay.Contribution.OpenContributionRanking(owner,destination);return;}
             if(!targets.TryGetValue(id,out var target))return;
             if(target.Relic!=null)overlay.Relic.OpenRelicDetails(owner,target.Relic);
-            else overlay.Contribution.OpenContributionSource(target.Source,Page.Damage);
+            else overlay.Contribution.OpenContributionSource(target.Source,destination);
         }
         ChartCanvas? canvas=null;
         if(chart!=null)
@@ -304,9 +347,9 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
             var plays=battles.SelectMany(b=>b.Plays).Where(p=>p.PlayerId==owner).ToLookup(p=>p.CardId);
             var totals=entries.Where(e=>e.PlayerId==owner).GroupBy(e=>e.Source)
                 .ToDictionary(g=>g.Key,g=>g.GroupBy(e=>e.Metric).ToDictionary(m=>m.Key,m=>m.Sum(e=>e.Amount)));
-            decimal Amount((string Id,decimal Damage) source,string metric)=>metric switch
+            decimal Amount((string Id,decimal Amount) source,string metric)=>metric switch
             {
-                "damage"=>source.Damage,
+                "damage"=>source.Amount,
                 "plays"=>plays[source.Id].Count(),
                 BlockContribution.Total=>BlockContribution.Read(source.Id,totals[source.Id]).Equivalent,
                 "blockGained"=>BlockContribution.Read(source.Id,totals[source.Id]).Gained,
@@ -323,7 +366,8 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
                 return new(points);
             }
             var comparison=overlay.Contribution.ComparisonChart(battles,owner,"leadingSources","team.source",Query,
-                id=>targets.TryGetValue(id,out var item)?item.Color:ReportPalette.Muted);
+                id=>targets.TryGetValue(id,out var item)?item.Color:ReportPalette.Muted,fitColumn:true);
+            comparison.SizeFlagsVertical=Control.SizeFlags.ShrinkBegin;
             chart.AddChild(comparison);
             canvas=comparison.Canvas;
             canvas.PointSelected+=point=>Open(point.Key);
@@ -341,20 +385,20 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
                 row.MouseExited+=()=>canvas.Highlight(null);
                 canvas.PointHovered+=id=>row.AddThemeColorOverride("font_color",id==source.Id?target.Color:ReportPalette.Ink);
             }
-            ReportHints.Set(row,ModText.Get(target.Relic!=null?"common.viewRelicDetails":"deck.viewDamageBreakdown"));
+            ReportHints.Set(row,ModText.Get(target.Relic!=null?"common.viewRelicDetails":block?"compare.effective":"deck.viewDamageBreakdown"));
             ReportNavigation.StyleRankingRow(row);
             row.Alignment=HorizontalAlignment.Left;
             var line=new HBoxContainer();
             row.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
             line.AddChild(row);
-            string amount=N(source.Damage)+"  ("+N(100*source.Damage/totalOutput)+"%)";
+            string amount=N(source.Amount)+"  ("+N(100*source.Amount/totalOutput)+"%)";
             var color=target.Color;
-            var badge=ReportMetricBadge.Add(line,"LeadingSourceDamage",UtilityMetricIcon("damage",battles,owner),
-                SplitOverview && overlay.ReportWidth<1050?N(source.Damage):amount,22,MetricName("damage")+" "+amount);
+            var badge=ReportMetricBadge.Add(line,block?"LeadingSourceBlock":"LeadingSourceDamage",UtilityMetricIcon(key,battles,owner),
+                SplitOverview && overlay.ReportWidth<1050?N(source.Amount):amount,22,MetricName(key)+" "+amount);
             badge.AddThemeColorOverride("font_color",color);
             host.AddChild(line);
-            host.AddChild(SegmentedBar.Create(sources[0].Damage,[new(color,source.Damage,
-                Hint:CardEventGroups.Join(row.Text,MetricName("damage")+" "+amount))]));
+            host.AddChild(SegmentedBar.Create(sources[0].Amount,[new(color,source.Amount,
+                Hint:CardEventGroups.Join(row.Text,MetricName(key)+" "+amount))]));
         }
     }
 }

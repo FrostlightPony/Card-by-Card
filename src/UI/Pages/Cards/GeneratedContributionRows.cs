@@ -74,6 +74,7 @@ internal sealed partial class CardDetails
 
         internal bool Contains(ContributionPage.ContributionSource root,ContributionPage.ContributionSource? selected)
         {
+            selected=selected?.Family?.FirstOrDefault()??selected;
             while(selected!=null)
             {
                 if(selected==root)return true;
@@ -92,8 +93,8 @@ internal sealed partial class CardDetails
             {
                 var value=overlay.Contribution.RankedValue(group,order);
                 if(value==null || ContributionPage.IsAverage(order) || !overlay.preferences.ShowTurnRates || order=="plays")return value;
-                int? turns=group.Count==1?overlay.Contribution.ContributionRate(battles,group[0]).Turns:overlay.rateRangeIncomplete?null:
-                    overlay.reports.CardTurns(battles,group[0].Source.Owner,group.Select(i=>i.Card!.Row));
+                int? turns=group.Count==1?overlay.Contribution.ContributionRate(battles,group[0]).Turns:
+                    overlay.Contribution.FamilyTurns(battles,group);
                 return CardPerformance.Rate(value.Value,turns);
             }).ToList();
         overlay.Contribution.DrawContributionCardGroups(host,groups,g=>ContributionPage.SpecialContributionType(g[0].Source.Id,g[0].Card?.Row),

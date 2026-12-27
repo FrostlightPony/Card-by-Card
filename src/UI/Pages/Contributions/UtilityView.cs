@@ -29,16 +29,13 @@ internal sealed partial class ContributionPage
         var choices=BlockSortKeys.Where(metric=>metric is not ("summon" or "damagePrevented") ||
             rows.Any(row=>ContributionAmount(row,metric)>0)).Select(metric=>(metric,BlockMetricName(metric))).ToArray();
         if(block && !choices.Any(c=>c.metric==blockSort))blockSort=BlockContribution.Total;
-        var (left,right)=overlay.CreateColumns();
-        VBoxContainer? ranking=null;
+        var (left,right,trends)=SourceColumns();
         ContributionSource? selected=null;
         ReportSelectionRow? selectedCardRow=null;
+        VBoxContainer? ranking=null;
         var sort=block?ReportSortPicker.Create("BlockSort",blockSort,choices,ChangeSort):null;
-        overlay.Section(left,"utilitySources",ModText.Get("contributions.sources"),host=>
-        {
-            host.Name="UtilityRanking";
-            ranking=host;
-        },headerRight:sort);
+        ranking=SourceRanking(left,()=>block?blockSort:effectFilter,sort);
+        if(ranking!=null)ranking.Name="UtilityRanking";
         // On narrow screens the list and details share the outer scroll container.
         if(left==right)
         {
@@ -75,7 +72,7 @@ internal sealed partial class ContributionPage
                 overlay.CardDetails.DrawRankedFamilies(ranking,tree,battles,selected,DrawRow,order);
                 if(rows.Count==0)Text(ranking,ModText.Get("utility.noPlaysOrUtilityEffectsRecorded"),true);
             }
-            if(selected!=null)DrawContributionDetails(right,battles,entries,selected);
+            if(selected!=null)DrawContributionDetails(right,battles,entries,selected,trends);
         }
 
         Button DrawRow(VBoxContainer host,ContributionSource row)
@@ -101,7 +98,7 @@ internal sealed partial class ContributionPage
                     previous.SetSelected(false);
                     selectedCardRow=entry!;
                     selectedCardRow.SetSelected(true);
-                    DrawContributionDetails(right,battles,entries,row);
+                    DrawContributionDetails(right,battles,entries,row,trends);
                     overlay.Navigation.RememberRenderedRoom();
                 });
             }
@@ -117,13 +114,14 @@ internal sealed partial class ContributionPage
         var host=details.Content;
         host.Name="UtilityDetails";
         host.SetMeta("utility_source",source.Id);
+        bool relic=rate && card==null && IsRelicContribution(battles,source);
         foreach(string kind in UtilityProjection.Metrics(totals.Keys))
         {
             if(!CardStatsVo.IsPreviewMetric(kind) && kind!="petAdded" || GeneratedOutcomes.IsCreatedOutcome(kind) || kind=="generated")continue;
             if(!totals.TryGetValue(kind,out decimal amount) || amount==0)continue;
             string value=FormatContributionAmount(kind,amount,rate,turns);
             string name=UtilityMetricName(kind,battles,source);
-            string hint=rate?RateBasis(name,kind,amount,turns,team:card==null,generated:card?.Origin=="generated"):name;
+            string hint=rate?RateBasis(name,kind,amount,turns,team:card==null,generated:card?.Origin=="generated",relic:relic):name;
             details.AddMetric(value,"Metric_"+MetricNodeKey(kind),UtilityMetricIcon(kind,battles,source.Owner,source.Id),
                 hint,"UtilityStats",
                 CardStatsVo.IsSelfDamage(kind)?ReportPalette.Harm:null);
@@ -159,7 +157,7 @@ internal sealed partial class ContributionPage
                 .Where(p=>Includes(battle,p.Play.Id) && p.Play.PlayerId==source.Owner && (card!=null
                     ?card.Matches(battle,p.Play.CardId,p.Play.Id)
                     :UtilitySource.For(source.Owner,p.Play.CardId,p.Play.Card)==source)).ToList();
-            var groups=effectsHere.Where(e=>e.Orb==null).GroupBy(e=>e.TriggerPlayId.Length>0?e.TriggerPlayId:e.PlayId)
+            var groups=effectsHere.Where(e=>e.Orb==null).GroupBy(UtilityDetailPlay)
                 .OrderBy(g=>
                 {
                     int index=battle.Plays.FindIndex(p=>p.Id==g.Key);
@@ -255,8 +253,11 @@ internal sealed partial class ContributionPage
                     overlay.Section(host,"teamCards:"+transfers.Key,MetricName(transfers.Key),rows=>DrawDeliveredCards(rows,transfers));
                 if(pieces.Any(e=>e.Metric is "exhaust" or "receivedExhaust" or "selfExhaust"))overlay.CardDetails.AddExhaustSection(host,pieces,source);
             }
-            if(otherPlays.Count>0)Text(host,CardEventGroups.Join(location,ModText.Get("utility.plays")+
-                string.Join(", ",otherPlays.Select(p=>"#"+p.Number))),true);
+            if(otherPlays.Count>0)
+            {
+                string numbers=string.Join(ModText.Get("common.listSeparator"),otherPlays.Select(p=>p.Number));
+                Text(host,CardEventGroups.Join(location,ModText.Get(otherPlays.Count==1?"details.combatPlay":"utility.plays",numbers)),true);
+            }
             if(oldPlays>0)Text(host,CardEventGroups.Join(location,ModText.Get("utility.playsLabel")+N(oldPlays)),true);
         }
     }
@@ -328,14 +329,16 @@ internal sealed partial class ContributionPage
         return (ally!=null?PlayerLabel(ally):source.Owner)+"  "+name;
     }
 
-    internal void GeneratedDetails(VBoxContainer host,List<UtilityEffect> selected,UtilitySource source,bool cardsOnly=false)
+    internal Button GeneratedDetails(VBoxContainer host,List<UtilityEffect> selected,UtilitySource source,
+        (string Key,decimal Count)? allCards=null)
     {
+        bool cardsOnly=allCards!=null;
         var creations=selected.Where(e=>e.Metric=="generated").ToList();
         var outcomes=selected.Where(e=>!cardsOnly && GeneratedOutcomes.IsCreatedOutcome(e.Metric)).ToList();
         var generated=creations.Concat(outcomes).Where(e=>e.Generated!=null)
             .GroupBy(e=>(e.Battle,Card:e.Generated!)).ToList();
         var battles=selected.Select(e=>e.Battle).Distinct().ToList();
-        string key="utilityGeneratedOutcomes:"+source;
+        string key=allCards?.Key??"utilityGeneratedOutcomes:"+source;
 
         List<(string Kind,string Name,string Value)> Metrics(IEnumerable<UtilityEffect> evidence,bool preview=false)
         {
@@ -360,13 +363,21 @@ internal sealed partial class ContributionPage
             var c=g.Key.Card;
             var face=(cardsOnly?c.Card:null)??GeneratedOutcomes.CreatedFace(c)??new DeckCardSnapshot {CardId=c.CardId};
             return CardIdentity.Face(face);
-        });
-        if(cardsOnly)
+        }).ToList();
+        decimal total=allCards?.Count??creations.Sum(e=>e.Amount);
+        Control Counts()
         {
-            DrawCards(host);
-            return;
+            var counts=overlay.CardDetails.CardDetailSummary(total);
+            if(groups.Count==0 || creations.Any(e=>e.Generated==null) || groups.Any(g=>g.Key.Card.Length==0))return counts;
+            var faces=HudRankings.HudText(ModText.Get("follow.faceCount",groups.Count),18);
+            ReportHints.Set(faces,ModText.Get("follow.faceHint"));
+            counts.AddChild(faces);
+            return counts;
         }
-        overlay.Section(host,key,ModText.Get("utility.generatedOutcomes"),rows=>
+        if(cardsOnly || outcomes.Count==0)
+            return overlay.Section(host,key,ModText.Get("follow.section.allCreated"),DrawCards,
+                viewState:utilityActionFolds,headerRight:Counts(),local:true);
+        return overlay.Section(host,key,ModText.Get("utility.generatedOutcomes"),rows=>
         {
             var merged=new HFlowContainer {Name="GeneratedTotals"};
             merged.AddThemeConstantOverride("h_separation",18);
@@ -374,14 +385,14 @@ internal sealed partial class ContributionPage
             foreach(var metric in Metrics(outcomes,preview:true))
                 OverviewPage.GameStat(merged,"GeneratedMetric_"+MetricNodeKey(metric.Kind),
                     UtilityMetricIcon(metric.Kind,battles,source.Owner),metric.Value,20,MetricText(metric));
-            overlay.Section(rows,key+":cards",ModText.Get("utility.generatedCardDetails"),DrawCards,
-                defaultOpen:false,viewState:utilityActionFolds,headerRight:overlay.CardDetails.CardDetailSummary(creations.Sum(e=>e.Amount)));
-        },viewState:utilityActionFolds,headerRight:Summary(creations.Sum(e=>e.Amount),outcomes));
+            overlay.Section(rows,key+":cards",ModText.Get("follow.section.allCreated"),DrawCards,
+                defaultOpen:false,viewState:utilityActionFolds,headerRight:Counts(),local:true);
+        },viewState:utilityActionFolds,headerRight:Summary(total,outcomes));
 
         void DrawCards(VBoxContainer parent)
         {
             parent.Name="GeneratedEvents";
-            ReportPages.Draw(parent,groups.ToList(),0,(rows,page)=>
+            ReportPages.Draw(parent,groups,0,(rows,page)=>
             {
                 var shelf=OverviewPage.RewardShelf(rows,"GeneratedCardResults");
                 foreach(var group in page)

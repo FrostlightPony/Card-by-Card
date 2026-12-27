@@ -13,6 +13,7 @@ internal sealed class ReportFoldout
     private readonly bool keepContent;
     private readonly bool arrowOnly;
     private readonly Label? detailTitle;
+    private readonly Button? trailingArrow;
     private string title;
 
     internal static void AddAfterArrow(Control host,Control content)
@@ -25,7 +26,7 @@ internal sealed class ReportFoldout
     }
 
     internal ReportFoldout(Container parent,string title,bool expanded,Action<bool> setExpanded,Control? headerRight,
-        Texture2D? headerIcon=null,bool keepContent=false,Button? headerAction=null,bool leadingToggle=false)
+        Texture2D? headerIcon=null,bool keepContent=false,Button? headerAction=null,bool leadingToggle=false,Color? headerTint=null)
     {
         this.title=title;
         this.keepContent=keepContent;
@@ -60,13 +61,15 @@ internal sealed class ReportFoldout
             Root.AddChild(header);
             if(headerAction!=null && headerRight!=null)header.AddChild(headerRight);
         }
+        bool summary=!arrowOnly && !leadingToggle && headerTint==null && headerRight is HBoxContainer or HFlowContainer;
+        bool naturalWidth=arrowOnly || summary && headerRight is HFlowContainer;
         Toggle=new Button
         {
             Icon=headerIcon,
             ExpandIcon=headerIcon!=null,
             Alignment=HorizontalAlignment.Left,
             SizeFlagsHorizontal=arrowOnly?Control.SizeFlags.ShrinkBegin:Control.SizeFlags.ExpandFill,
-            ClipText=!arrowOnly,TextOverrunBehavior=arrowOnly?TextServer.OverrunBehavior.NoTrimming:TextServer.OverrunBehavior.TrimEllipsis,
+            ClipText=!naturalWidth,TextOverrunBehavior=naturalWidth?TextServer.OverrunBehavior.NoTrimming:TextServer.OverrunBehavior.TrimEllipsis,
             ToggleMode=true
         };
         Toggle.SetPressedNoSignal(expanded);
@@ -74,6 +77,17 @@ internal sealed class ReportFoldout
         Toggle.AddThemeFontSizeOverride("font_size",24);
         header.AddChild(Toggle);
         if(headerAction==null && headerRight!=null)header.AddChild(headerRight);
+        if(headerTint is {} tint)
+        {
+            var background=CombatReportOverlay.Plate(tint,Colors.Transparent,7);
+            header.Draw+=()=>header.DrawStyleBox(background,new(Vector2.Zero,header.Size));
+            header.CustomMinimumSize=new(0,54);
+            trailingArrow=CombatReportOverlay.ActionButton("",()=>Toggle.ButtonPressed=!Toggle.ButtonPressed);
+            trailingArrow.Flat=true;
+            trailingArrow.FocusMode=Control.FocusModeEnum.None;
+            trailingArrow.CustomMinimumSize=new(34,0);
+            header.AddChild(trailingArrow);
+        }
         if(headerAction!=null)
         {
             Toggle.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
@@ -84,7 +98,8 @@ internal sealed class ReportFoldout
                 header.AddThemeConstantOverride("separation",0);
                 header.MoveChild(Toggle,0);
             }
-            headerAction.Pressed+=()=>Toggle.ButtonPressed=!Toggle.ButtonPressed;
+            // A leading arrow leaves the ranking row free to select its own data.
+            else headerAction.Pressed+=()=>Toggle.ButtonPressed=!Toggle.ButtonPressed;
         }
 
         if(leadingToggle && !arrowOnly)
@@ -105,7 +120,17 @@ internal sealed class ReportFoldout
             frame.AddChild(Content);
         }
         SetTitle(title);
+        if(!arrowOnly)ReportHints.WhenClipped(Toggle,detailTitle);
         RefreshTheme();
+        if(summary)
+        {
+            header.AddThemeConstantOverride("separation",8);
+            header.AddChild(new Control {MouseFilter=Control.MouseFilterEnum.Ignore});
+            header.Draw+=()=>header.DrawStyleBox(Toggle.GetThemeStylebox(Toggle.ButtonPressed?"pressed":"normal"),
+                new Rect2(Vector2.Zero,header.Size));
+            Toggle.Toggled+=_=>header.QueueRedraw();
+            if(headerRight is HFlowContainer flow)FitSummary(header,flow);
+        }
         Toggle.Toggled+=value=>
         {
             if(keepContent)
@@ -117,20 +142,37 @@ internal sealed class ReportFoldout
         };
     }
 
+    private void FitSummary(HBoxContainer header,HFlowContainer summary)
+    {
+        // Measure the title with its arrow and icon, then let long titles shrink on narrow panels.
+        float width=Toggle.GetMinimumSize().X;
+        if(Toggle.ExpandIcon)width+=Toggle.GetThemeConstant("icon_max_width");
+        Toggle.ClipText=true;
+        Toggle.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis;
+        Toggle.SizeFlagsStretchRatio=width;
+        header.Resized+=()=>summary.SizeFlagsStretchRatio=Math.Max(width,
+            header.Size.X-width-2*header.GetThemeConstant("separation"));
+    }
+
     internal void SetTitle(string value)
     {
         title=value;
         string state=ModText.Get(Toggle.ButtonPressed?"common.collapse":"common.expand");
         if(detailTitle!=null)detailTitle.Text=title;
-        Toggle.Text=(Toggle.ButtonPressed?"▾":"▸")+(arrowOnly || detailTitle!=null?"":"  "+title);
+        if(trailingArrow!=null)
+        {
+            trailingArrow.Text=Toggle.ButtonPressed?"▴":"▾";
+            trailingArrow.AccessibilityName=state;
+            Toggle.Text=title;
+        }
+        else Toggle.Text=(Toggle.ButtonPressed?"▾":"▸")+(arrowOnly || detailTitle!=null?"":"  "+title);
         Toggle.AccessibilityName=title+"  "+state;
-        ReportHints.Set(Toggle,Toggle.AccessibilityName);
     }
 
     internal void RefreshTheme()
     {
-        Toggle.AddThemeStyleboxOverride("normal",Background(ReportPalette.ButtonFace));
-        Toggle.AddThemeStyleboxOverride("pressed",Background(ReportPalette.Selected));
+        Toggle.AddThemeStyleboxOverride("normal",Background(trailingArrow!=null?Colors.Transparent:ReportPalette.ButtonFace));
+        Toggle.AddThemeStyleboxOverride("pressed",Background(trailingArrow!=null?Colors.Transparent:ReportPalette.Selected));
         Toggle.AddThemeStyleboxOverride("hover_pressed",Background(ReportPalette.Hover));
         if(arrowOnly)
         {
@@ -138,11 +180,11 @@ internal sealed class ReportFoldout
             foreach(string state in new[]{"font_hover_color","font_pressed_color","font_hover_pressed_color","font_focus_color"})
                 Toggle.AddThemeColorOverride(state,ReportPalette.Ink);
         }
-        Toggle.AddThemeColorOverride("font_color",ReportPalette.Accent);
+        Toggle.AddThemeColorOverride("font_color",trailingArrow!=null?ReportPalette.Ink:ReportPalette.Accent);
         frame?.AddThemeStyleboxOverride("panel",new StyleBoxFlat
         {
             BgColor=Colors.Transparent,BorderColor=ReportPalette.Rule,BorderWidthLeft=2,
-            ContentMarginLeft=detailTitle!=null?ArrowWidth:keepContent?0:14,ContentMarginTop=4,ContentMarginBottom=8
+            ContentMarginLeft=detailTitle!=null?ArrowWidth:14,ContentMarginTop=4,ContentMarginBottom=8
         });
 
         StyleBoxFlat Background(Color color) => new()

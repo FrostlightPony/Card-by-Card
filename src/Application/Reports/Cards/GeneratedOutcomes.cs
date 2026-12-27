@@ -99,7 +99,7 @@ internal static class GeneratedOutcomes
                 change==null?Metric(outcome.Metric):TransformMetric(outcome.Metric),outcome.Amount,
                 change?.Trigger??origin.Created!.Trigger,creator,playId,"",Generated:origin.Created,Change:change,
                 RecordedRound:outcome.Round,OutcomeHit:outcome.Hit,OutcomeShare:outcome.Share,OutcomePlay:play,
-                OutcomeActivationId:outcome.Activation,ChargePart:outcome.Charge);
+                OutcomeActivationId:outcome.Activation,ChargePart:outcome.Charge,OutcomeBlock:outcome.Block);
         }
 
     }

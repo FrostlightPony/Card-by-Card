@@ -23,6 +23,8 @@ internal sealed partial class ChartCanvas : Control
     private float radius;
     private int hovered=-1;
     internal string? SelectedKey {get;set;}
+    internal float? SelectedX {get;private set;}
+    internal Func<string,Color>? PartColor {get;set;}
     internal string MissingText {get;set;}="—";
     internal string PrimaryName {get;set;}="";
     internal Color ComparisonColor {get;set;}=Colors.Orange;
@@ -93,6 +95,7 @@ internal sealed partial class ChartCanvas : Control
     internal float LabelMinimumWidth(bool categorical)
     {
         if(kind is ChartKind.Pie or ChartKind.Horizontal or ChartKind.Boxplot)return 0;
+        if(Stacked || data.FitLabels)return 68+SlotCount*(data.ComparisonName==null?14:21);
         var font=GetThemeDefaultFont();
         float widest=Values()
             .Select(value=>font.GetStringSize(FormatValue(value),fontSize:ValueLabelSize).X)
@@ -106,9 +109,11 @@ internal sealed partial class ChartCanvas : Control
         }
         return widest==0 && !categorical?0:Math.Max(48,widest*17/ValueLabelSize+12)+12+slot*SlotCount;
     }
-    private IEnumerable<decimal> Values()=>data.Points.SelectMany(p=>new[]{p.Value,p.Comparison}).OfType<decimal>();
+    private bool Stacked=>kind==ChartKind.Bars && PartColor!=null && data.Points.Any(p=>p.Parts!=null);
+    private IEnumerable<decimal> Values()=>data.Points.SelectMany(p=>new[]{p.Value,data.ComparisonLabels?null:p.Comparison}).OfType<decimal>();
     private void RenderChart()
     {
+        SelectedX=null;
         bars.Clear();points.Clear();slices.Clear();boxHints.Clear();
         if(data.Points.Count==0){DrawString(GetThemeDefaultFont(),new(12,40),MissingText,fontSize:17,modulate:Ink);return;}
         var font=GetThemeDefaultFont();
@@ -129,9 +134,10 @@ internal sealed partial class ChartCanvas : Control
         float left=Math.Max(48,Math.Max(font.GetStringSize(FormatValue(TickValue(min)),fontSize:fontSize).X,
             font.GetStringSize(FormatValue(TickValue(max)),fontSize:fontSize).X)+10);
         float labelHeight=font.GetHeight(ValueLabelSize);
-        bool pairedValues=data.ComparisonName!=null && kind is ChartKind.Line or ChartKind.Bars;
+        bool pairedValues=!data.ComparisonLabels && data.ComparisonName!=null && kind is ChartKind.Line or ChartKind.Bars;
         float top=labelHeight+8+(pairedValues?labelHeight+3:0)+(data.ShowBarIcons?BarIconSize+4:0);
         int bottom=data.Grouped?data.Points.Any(p=>p.Caption.Length>0)?64:38:CategoryIcon==null?32:38;
+        if(data.ComparisonLabels)bottom+=23;
         var plot=new Rect2(left,top,Math.Max(1,Size.X-left-12),Math.Max(1,Size.Y-top-bottom));
         float AxisY(decimal v)=>plot.End.Y-(float)((v-min)/(max-min))*plot.Size.Y;
         float Y(decimal v)=>AxisY(Scale(v));
@@ -144,7 +150,9 @@ internal sealed partial class ChartCanvas : Control
         }
         DrawLine(new(plot.Position.X,Y(0)),new(plot.End.X,Y(0)),Ink with {A=.4f},1);
         float width=plot.Size.X/SlotCount;
-        int stride=Math.Max(1,(int)Math.Ceiling(65/width));
+        bool stacked=Stacked;
+        bool dense=data.FitLabels && Values().Any(v=>font.GetStringSize(FormatValue(v),fontSize:ValueLabelSize).X+5>width);
+        int stride=Math.Max(1,(int)Math.Ceiling((stacked || data.FitLabels?34:65)/width));
         if(kind==ChartKind.Boxplot)
         {
             bool paired=data.ComparisonName!=null;
@@ -183,6 +191,15 @@ internal sealed partial class ChartCanvas : Control
         else for(int i=0;i<data.Points.Count;i++)
         {
             var p=data.Points[i];float x=plot.Position.X+width*(i+.5f);
+            if(data.ComparisonLabels && p.Comparison is decimal amount && amount>0)
+            {
+                string label=FormatValue(amount);
+                float w=font.GetStringSize(label,fontSize:ValueLabelSize).X;
+                if(w+3<=width || Active(i))
+                    DrawString(font,new(Math.Clamp(x-w/2,0,Math.Max(0,Size.X-w)),plot.End.Y+43),label,
+                        fontSize:ValueLabelSize,modulate:ComparisonColor);
+                bars.Add((new Rect2(x-width/2,plot.End.Y+24,width,23),i));
+            }
             if(i%stride!=0)continue;
             var icon=CategoryIcon?.Invoke(p.Key);
             float labelWidth=font.GetStringSize(p.Label,fontSize:fontSize).X;
@@ -198,7 +215,7 @@ internal sealed partial class ChartCanvas : Control
             }
         }
         Series(false);
-        if(data.ComparisonName!=null)Series(true);
+        if(pairedValues)Series(true);
         // Draw text after both series so the second series cannot paint over a label.
         for(int i=0;i<data.Points.Count;i++)
         {
@@ -227,13 +244,15 @@ internal sealed partial class ChartCanvas : Control
         Rect2? LabelBounds(int index,bool comparison,decimal? value)
         {
             if(value==null || comparison && !pairedValues)return null;
+            if((stacked && !data.FitLabels || dense) && !Active(index))return null;
             if(kind==ChartKind.Line && index%stride!=0 && index!=data.Points.Count-1 && !Active(index))return null;
             if(kind==ChartKind.Line && pairedValues && value==0 && index>0 && index!=hovered &&
                 (comparison?data.Points[index-1].Comparison:data.Points[index-1].Value)==0)return null;
             float slotLeft=plot.Position.X+SlotOffset(index)*width;
             float centerX=SeriesX(index,comparison);
             float w=font.GetStringSize(FormatValue(value.Value),fontSize:ValueLabelSize).X;
-            float x=Math.Clamp(centerX-w/2,slotLeft,Math.Max(slotLeft,slotLeft+width-w));
+            float x=dense || stacked?Math.Clamp(centerX-w/2,0,Math.Max(0,Size.X-w)):
+                Math.Clamp(centerX-w/2,slotLeft,Math.Max(slotLeft,slotLeft+width-w));
             return new Rect2(x,Y(value.Value)-6-font.GetAscent(ValueLabelSize),w,labelHeight);
         }
         void DrawValue(Rect2 bounds,decimal value,Color color)=>
@@ -251,13 +270,28 @@ internal sealed partial class ChartCanvas : Control
                 if((comparison?p.Comparison:p.Value) is not {} value){previous=null;continue;}
                 var pos=new Vector2(x,Y(value));
                 points.Add((pos,i));
+                if(p.Key==SelectedKey)SelectedX=x;
                 var color=(comparison?ComparisonColor:ColorFor(i)).Lightened(Active(i)?.23f:0);
                 if(data.Grouped && SelectedKey!=null && p.Key!=SelectedKey && !Active(i))color=new Color(color,.33f);
                 if(kind==ChartKind.Bars)
                 {
                     float barWidth=BarWidth();
                     var rect=new Rect2(x-barWidth/2,Math.Min(Y(0),pos.Y),barWidth,Math.Max(1,Math.Abs(Y(0)-pos.Y)));
-                    DrawRect(rect,color);
+                    if(p.Parts is {Count:>0} parts && value>0 && PartColor!=null)
+                    {
+                        decimal height=0;
+                        foreach(var part in parts)
+                        {
+                            if(part.Amount<=0)continue;
+                            float bottomY=Y(height);
+                            height+=part.Amount;
+                            float topY=Y(height);
+                            var fill=PartColor(part.Key);
+                            if(SelectedKey!=null && !Active(i))fill=new Color(fill,.38f);
+                            DrawRect(new Rect2(rect.Position.X,topY,barWidth,bottomY-topY),fill);
+                        }
+                    }
+                    else DrawRect(rect,color);
                     if(Active(i))DrawRect(rect,Ink,false,2);
                     bars.Add((rect.Grow(2),i));
                 }
@@ -324,6 +358,8 @@ internal sealed partial class ChartCanvas : Control
             TooltipText=index<0?"":(data.Grouped?data.Points[index].Group+"  ":"")+data.Points[index].Label+"  "+(data.ComparisonName==null?"":PrimaryName+" ")+(data.Points[index].Value is {} v?FormatValue(v):"—")+
                 (data.ComparisonName==null?"":"\n"+data.ComparisonName+" "+(data.Points[index].Comparison is {} other?FormatValue(other):"—"))+
                 (kind==ChartKind.Pie?"  "+((data.Points[index].Value??0)/data.Points.Sum(p=>p.Value??0)).ToString("P1"):"")+"\n"+data.Points[index].Detail;
+            if(index>=0 && kind==ChartKind.Bars && data.Points[index] is {Value:not null,Parts:{} parts})
+                foreach(var part in parts.Where(p=>p.Amount>0))TooltipText+="\n"+part.Label+"  "+FormatValue(part.Amount);
             QueueRedraw();
         }
         if(input is InputEventMouseButton {Pressed:true,ButtonIndex:MouseButton.Left} && hovered>=0)

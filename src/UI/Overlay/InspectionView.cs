@@ -82,10 +82,10 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
         var notes=new VBoxContainer {Name="InspectionNotes",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
         notes.AddThemeConstantOverride("separation",gap);
         float width, tipsWidth=0;
-        if(page.Model is CardModel original)
+        if(page.Face is {} original)
         {
-            var card=NativeCardFace.Preview(original,previewUpgrade);
-            AddInspectionTips(notes,card.HoverTips);
+            var preview=original.Preview(previewUpgrade,page.Entry.Art);
+            AddInspectionTips(notes,preview.HoverTips);
             if(wide && notes.GetChildCount()>0)tipsWidth=Math.Clamp(maxWidth*.34f,280,365);
             float controls=browse?108:0;
             float w=Math.Min(445,Math.Min(maxWidth-controls-tipsWidth-32,(maxHeight-62)*.73f));
@@ -93,16 +93,11 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
             var area=new Control {Name="InspectionFace",CustomMinimumSize=new(w,w*1.37f),
                 Size=new(w,w*1.37f),MouseFilter=Control.MouseFilterEnum.Ignore};
             content.AddChild(area);
-            var view=NativeCardFace.Create(area,card);
-            if(previewUpgrade)view.ShowUpgradePreview();
-            var art=GameCard(card)?NativeCardFace.LargePortrait(card):
-                page.Entry.Art??(page.Card is {} saved?RecordedCardArt(saved,saved.CardId):null);
-            if(art!=null && view.GetNodeOrNull<TextureRect>("%Portrait") is {} portrait)portrait.Texture=art;
-            NativeCardFace.Fit(view,area.Size);
+            var view=preview.Create(area);
             area.Resized+=()=>NativeCardFace.Fit(view,area.Size);
             width=w+controls+24;
             if(!wide && notes.GetChildCount()>0)width=Math.Min(maxWidth,Math.Max(width,400));
-            if(original.IsUpgradable || original.IsUpgraded)
+            if(original.CanPreviewUpgrade)
             {
                 var bar=new HBoxContainer {Alignment=BoxContainer.AlignmentMode.Center};
                 main.AddChild(bar);
@@ -120,7 +115,7 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
                 tabOrder.Add(toggle.Button);
             }
         }
-        else if(page.Model==null && page.Card is {} snapshot)
+        else if(page.Card is {} snapshot)
         {
             width=Math.Min(405,maxWidth);
             var saved=new VBoxContainer {Name="InspectionSnapshot",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
@@ -137,7 +132,7 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
                 picture.SizeFlagsHorizontal=Control.SizeFlags.ShrinkCenter;
                 saved.AddChild(picture);
             }
-            if(RoomPage.DescriptionText(snapshot.DescriptionText) is {Length:>0} rules)
+            if(RoomPage.CardDescriptionText(snapshot.DescriptionText) is {Length:>0} rules)
             {
                 var text=Text(saved,rules);
                 text.Name="InspectionDescription";
@@ -238,7 +233,7 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
             else if(item is CardHoverTip nested)
             {
                 Text(content,nested.Card.Title).AddThemeFontSizeOverride("font_size",21);
-                Text(content,RoomPage.DescriptionText(nested.Card.GetDescriptionForPile(PileType.Deck))).AddThemeFontSizeOverride("font_size",19);
+                Text(content,RoomPage.CardDescriptionText(nested.Card.GetDescriptionForPile(PileType.Deck))).AddThemeFontSizeOverride("font_size",19);
             }
             else {sheet.Free();continue;}
             notes.AddChild(sheet);
@@ -282,8 +277,14 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
     internal static string EnchantmentText(EnchantmentModel enchant,decimal? amount)
     {
         var description=enchant.DynamicDescription;
-        if(description.GetRawText().Contains("{Amount",StringComparison.Ordinal))
-            description.Add("Amount",amount is {} stacks?N(stacks):"—");
-        return RoomPage.DescriptionText(description.GetFormattedText());
+        var template=description.GetRawText();
+        if(template.Contains("{Amount",StringComparison.Ordinal))
+        {
+            // Native energyIcons and plural formatters require a number.
+            if(amount is not {} stacks)return ModText.Get("follow.unknown");
+            description.Add("Amount",stacks);
+        }
+        return RoomPage.DescriptionText(description.GetFormattedText(),
+            showEnergyCount:template.Contains("{Amount:energyIcons",StringComparison.Ordinal));
     }
 }

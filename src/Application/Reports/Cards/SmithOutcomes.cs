@@ -25,36 +25,42 @@ internal static class SmithOutcomes
             if(!certain || !battle.Completed || battle.JoinedMidCombat || battle.Rounds?.Exists(r=>r.Partial)==true)complete=false;
             if(start==null || !StillUpgraded(start))break;
             observed=true;
-            var byId=battle.Plays.Where(p=>p.PlayerId==owner).ToLookup(p=>p.Id);
+            var byId=battle.Plays.ToLookup(p=>(p.PlayerId,p.Id));
+            var transfers=new UpgradeTransfers(battle);
+            string holder=owner,handedOff="";
             var reported=battle.Entries.Where(e=>e.PlayerId==owner && e.Metric=="plays" && e.Source==upgraded.CardId)
                 .Sum(e=>e.Amount);
             if(reported>battle.Plays.Count(p=>p.PlayerId==owner && p.CardId==upgraded.CardId))complete=false;
             foreach(var play in battle.Plays)
             {
-                if(play.PlayerId!=owner || play.CardId!=upgraded.CardId || play.UpgradeLevel!=upgraded.UpgradeLevel)continue;
+                if(play.PlayerId!=holder || play.CardId!=upgraded.CardId || play.UpgradeLevel!=upgraded.UpgradeLevel)continue;
+                if(handedOff.Length>0 && play.InstanceId!=handedOff)continue;
                 // The play snapshot is the deck version for permanent cards. Generated
                 // copies can carry the very same model, grade and even a cloned run ID.
-                if(play.InstanceId.Length>0 && battle.GeneratedCards.Exists(g=>g.RecipientId==owner &&
+                if(play.InstanceId.Length>0 && battle.GeneratedCards.Exists(g=>g.RecipientId==holder &&
                     (g.InstanceId==play.InstanceId || g.Card?.InstanceId==play.InstanceId)))continue;
-                if(play.DeckInstanceId.Length==0)
+                if(handedOff.Length==0 && play.DeckInstanceId.Length==0)
                 {
                     if(play.Card==null || play.Card.RunInstanceId.Length==0 || play.Card.RunInstanceId==start.RunInstanceId)
                         complete=false;
                     continue;
                 }
-                if(play.DeckInstanceId!=start.InstanceId)
+                if(handedOff.Length==0 && play.DeckInstanceId!=start.InstanceId)
                 {
                     if(start.InstanceId.Length==0 || play.Card?.RunInstanceId==start.RunInstanceId)complete=false;
                     continue;
                 }
-                if(play.Id.Length==0 || byId[play.Id].Count()!=1 ||
-                    play.Card is {} face && (face.RunInstanceId.Length>0 && face.RunInstanceId!=start.RunInstanceId ||
+                if(play.Id.Length==0 || byId[(holder,play.Id)].Count()!=1 ||
+                    handedOff.Length==0 && play.Card is {} face && (face.RunInstanceId.Length>0 && face.RunInstanceId!=start.RunInstanceId ||
                         !StillUpgraded(face)))
                 {
                     complete=false;
                     continue;
                 }
                 plays.Add((battle,play));
+                if(transfers.After(play) is not {} next){complete=false;break;}
+                if(next!=holder)handedOff=play.InstanceId;
+                holder=next;
             }
 
             if(end==null || !StillUpgraded(end))break;

@@ -8,6 +8,7 @@ namespace CombatStatistics.Application.Reports;
 internal sealed class BattleReportIndex
 {
     private readonly Dictionary<(string Player,string Play,string Card),CardPlayReport> plays;
+    private ILookup<(string Player,string Card,string Instance,int? Round),CardPlayReport>? instancePlays;
 
     private readonly BattleReport report;
     private List<ExtraPlay>? extra;
@@ -23,4 +24,14 @@ internal sealed class BattleReportIndex
 
     internal DeckCardSnapshot? Face(string player,string play,string card) =>
         plays.GetValueOrDefault((player,play,card))?.Card;
+
+    internal string ExhaustPlay(ExhaustReport e)
+    {
+        if(e.PlayId.Length>0 || e is not {Reason:"self",FromPile:"Play",InstanceId.Length:>0,Round:>0})
+            return e.PlayId;
+        // A saved self-exhaust without a play ID is ambiguous if the same card was replayed.
+        instancePlays??=report.Plays.ToLookup(p=>(p.PlayerId,p.CardId,p.InstanceId,p.Round));
+        var matches=instancePlays[(e.PlayerId,e.CardId,e.InstanceId,e.Round)];
+        return matches.Count()==1?matches.First().Id:"";
+    }
 }

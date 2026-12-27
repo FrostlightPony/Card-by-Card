@@ -7,11 +7,12 @@ internal sealed partial class CardDetails
 {
     // Choice candidates and recorded results share the reward card renderer.
     // Only a real recorded choice supplies selected=true.
-    internal static VBoxContainer DrawCardResult(HFlowContainer shelf,DeckCardSnapshot card,bool selected=false)
+    internal static VBoxContainer DrawCardResult(HFlowContainer shelf,DeckCardSnapshot card,bool selected=false,Button? open=null)
     {
         return RoomPage.DrawOffer(shelf,new ShopOffer {Slot=shelf.GetChildCount().ToString(),Kind="card",
             ModelId=card.CardId,Name=card.Name,UpgradeLevel=card.UpgradeLevel,Card=card},
-            132,selected,showPrice:false);
+            132,selected,showPrice:false,icon:open==null?null:MetricPresentation.RecordedCardArt(card,card.CardId),
+            tileAction:open,compactCard:open!=null);
     }
 
     internal static VBoxContainer DrawCardTransition(HFlowContainer shelf,DeckCardSnapshot? before,DeckCardSnapshot after)

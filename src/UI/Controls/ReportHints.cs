@@ -10,6 +10,7 @@ namespace CombatStatistics.UI;
 internal sealed class ReportHints
 {
     private const string Key="combat_statistics_hint";
+    private const string Overflow="combat_statistics_overflow";
     private const string Beside="combat_statistics_hint_beside";
     private const string MetricValue="combat_statistics_hint_value";
     private const string MetricIcon="combat_statistics_hint_icon";
@@ -37,7 +38,7 @@ internal sealed class ReportHints
     private ulong closedAt;
     private (ulong Id,Vector2I Scroll) group,recent;
     private Rect2 targetBox,anchor;
-    private string shown="",shownAccent="";
+    private string shown="",shownAccent="",clippedTitle="";
     private (Texture2D? Icon,string? Value,Color Color) shownMetric;
     private Vector2 previousBounds;
 
@@ -94,6 +95,29 @@ internal sealed class ReportHints
     }
 
     internal void FollowOwnerLayer()=>layer.Layer=owner.Layer+1;
+
+    internal static void WhenClipped(Control target,Label? caption=null)
+    {
+        target.SetMeta(Overflow,caption??target);
+        if(target.MouseFilter==Control.MouseFilterEnum.Ignore)target.MouseFilter=Control.MouseFilterEnum.Pass;
+    }
+
+    internal static string ClippedTitle(Control caption)
+    {
+        string text;
+        float width=caption.Size.X;
+        if(caption is Label label)text=label.Text;
+        else if(caption is Button b)
+        {
+            text=b.Text;
+            width-=b.GetThemeStylebox("normal").GetMinimumSize().X;
+            if(b.Icon!=null)width-=(b.ExpandIcon?b.GetThemeConstant("icon_max_width"):b.Icon.GetWidth())+b.GetThemeConstant("h_separation");
+            if(b is OptionButton && b.HasThemeIcon("arrow"))width-=b.GetThemeIcon("arrow").GetWidth();
+        }
+        else return "";
+        var font=caption.GetThemeFont("font");
+        return font.GetStringSize(text,fontSize:caption.GetThemeFontSize("font_size")).X>width?text.TrimStart('▾','▸',' '):"";
+    }
 
     internal static void SetMetric(Control target,string message,Texture2D icon,string value,Color color,IReadOnlyList<Share>? details=null)
     {
@@ -169,7 +193,10 @@ internal sealed class ReportHints
             {
                 group.Scroll=new(scroll.ScrollHorizontal,scroll.ScrollVertical);
                 section??=scroll;
-                anchor=anchor.Intersection(Box(scroll));
+                var viewport=Box(scroll);
+                anchor=anchor.Intersection(viewport);
+                if(target.HasMeta(Beside) && anchor.HasArea())
+                    anchor=new Rect2(viewport.Position.X,anchor.Position.Y,viewport.Size.X,anchor.Size.Y);
                 break;
             }
             if(section==null && (parent.Name=="FoldoutHeader" || parent.Name=="FoldoutBody"))
@@ -206,7 +233,7 @@ internal sealed class ReportHints
         Control? target=viewport.GuiGetHoveredControl();
         if(target!=null && owner.IsAncestorOf(target))
         {
-            while(target!=null && !target.HasMeta(Key))target=target.GetParentControl();
+            while(target!=null && !target.HasMeta(Key) && !target.HasMeta(Overflow))target=target.GetParentControl();
         }
         else target=null;
         target??=passive;
@@ -223,6 +250,7 @@ internal sealed class ReportHints
             Close(moved?0:now);
             if(report.IsAncestorOf(target))Locate(target);
             else recent=default;
+            clippedTitle=target.HasMeta(Overflow) && target.GetMeta(Overflow).AsGodotObject() is Control caption?ClippedTitle(caption):"";
             delay=group.Id!=0 && group==recent && now-closedAt<380?100UL:400UL;
             targetId=id;
             hoverStarted=now;
@@ -230,9 +258,12 @@ internal sealed class ReportHints
         if(group.Id!=0 && !anchor.HasArea())return;
         // Let containers finish their first sort before drawing a new tooltip.
         if(now-hoverStarted<delay-50)return;
-        string message=target.GetMeta(Key).AsString();
-        string accent=target.HasMeta(Accent)?target.GetMeta(Accent).AsString():"";
         bool result=target.HasMeta(ResultKey);
+        string message=target.GetMeta(Key,clippedTitle).AsString();
+        if(message.Length==0){panel.Hide();return;}
+        if(!result && clippedTitle.Length>0 && !message.Contains(clippedTitle,StringComparison.Ordinal))
+            message=clippedTitle+"\n"+message;
+        string accent=target.HasMeta(Accent)?target.GetMeta(Accent).AsString():"";
         var detail=target.HasMeta(MetricIcon)?(Icon:target.GetMeta(MetricIcon).AsGodotObject() as Texture2D,
             Value:target.GetMeta(MetricValue).AsString(),Color:target.GetMeta(MetricColor).AsColor()):default;
         var bounds=viewport.GetVisibleRect();

@@ -15,10 +15,38 @@ internal readonly record struct UtilitySource(string Owner,string Id,CardIdentit
 internal sealed record UtilityEffect(BattleReport Battle, UtilitySource Source, string Original, string Metric,
     decimal Amount, string Trigger, string TriggerOwner, string PlayId, string TriggerPlayId,
     GeneratedCardReport? Generated=null, ExhaustReport? Exhausted=null,TeamSupportEvent? Delivery=null,CardChangeReport? Change=null,OrbEvidence? Orb=null, EffectTiming Timing=EffectTiming.Unspecified,string? SourceInstanceId=null,int? RecordedRound=null,IReadOnlyDictionary<int,decimal>? AppliedByRound=null,HitReport? OutcomeHit=null,Contribution? OutcomeShare=null,
-    string? RecipientId=null,CardPlayReport? OutcomePlay=null,int OutcomeActivationId=0,DarkChargePart? ChargePart=null);
+    string? RecipientId=null,CardPlayReport? OutcomePlay=null,int OutcomeActivationId=0,DarkChargePart? ChargePart=null,
+    BlockTrigger? OutcomeBlock=null);
 
 internal static class UtilityProjection
 {
+    // Effect totals can include multiple activations. Only the triggering
+    // card's recorded enchantment describes the number of stacks on the card.
+    internal static decimal? EnchantmentAmount(IEnumerable<BattleReport> battles,UtilitySource source)
+    {
+        if(!source.Id.StartsWith("ENCHANTMENT.",StringComparison.Ordinal))return null;
+        decimal? amount=null;
+        foreach(var battle in battles)
+        foreach(var (trigger,playId) in battle.Entries.Where(e=>e.PlayerId==source.Owner && e.Source==source.Id)
+            .Select(e=>(e.Trigger,e.TriggerPlayId)).Distinct())
+        {
+            if(!trigger.StartsWith("CARD.",StringComparison.Ordinal))return null;
+            var faces=battle.Plays.Where(p=>p.PlayerId==source.Owner && p.CardId==trigger &&
+                (playId.Length==0 || p.Id==playId)).Select(p=>p.Card).OfType<DeckCardSnapshot>();
+            var recorded=faces.Select(PermanentDeckIdentity.Enchantment).Where(e=>e.Id==source.Id).ToList();
+            if(recorded.Count==0 && playId.Length==0)
+                recorded=battle.Players.Where(p=>p.Id==source.Owner).SelectMany(p=>p.Deck??[])
+                    .Where(c=>c.CardId==trigger).Select(PermanentDeckIdentity.Enchantment).Where(e=>e.Id==source.Id).ToList();
+            if(recorded.Count==0)return null;
+            foreach(var entry in recorded)
+            {
+                if(entry.Amount==null || amount!=null && amount!=entry.Amount)return null;
+                amount=entry.Amount;
+            }
+        }
+        return amount;
+    }
+
     internal static IEnumerable<string> Metrics(IEnumerable<string> keys) =>
         StandardMetrics.Concat(OrbProjection.Metrics).Concat(keys.Where(k=>IsNamedMetric(k) || GeneratedOutcomes.OriginalMetric(k)!=null).OrderBy(k=>k,StringComparer.Ordinal));
 
@@ -136,7 +164,7 @@ internal static class UtilityProjection
             bool self=e.Reason is "self" or "ethereal";
             if(e.PlayerId==player)
                 effects.Add(new(battle,Source(player,e.CardId,e.Card),e.Source,self?"selfExhaust":"receivedExhaust",1,
-                    e.Trigger,e.TriggerPlayerId,"",e.PlayId,Exhausted:e,SourceInstanceId:e.InstanceId));
+                    e.Trigger,e.TriggerPlayerId,"",index.ExhaustPlay(e),Exhausted:e,SourceInstanceId:e.InstanceId));
             if(owned)
             {
                 if(!self)

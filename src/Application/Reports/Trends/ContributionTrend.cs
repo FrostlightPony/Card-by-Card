@@ -33,18 +33,25 @@ internal static class ContributionTrend
         var outcomes=providers.SelectMany(id=>UtilityProjection.For([battle],id))
             .Where(e=>e.OutcomeHit!=null).Select(e=>(e.OutcomeHit,e.OutcomeShare)).ToHashSet();
         var samples=new List<Sample>();
-        foreach(var hit in battle.Hits.Where(h=>!EffectMetrics.IsDoom(h.Source)))
+        decimal settledDoom=0;
+        foreach(var hit in battle.Hits)
         {
+            bool doom=EffectMetrics.IsDoom(hit.Source);
             bool Indirect(Contribution? share)
             {
                 var origin=EffectOrigin.FromHit(hit,share);
-                return origin.PlayerId==owner && (hit.OrbActivationId>0 || outcomes.Contains((hit,share)) ||
+                return origin.PlayerId==owner && (doom || share!=null || hit.OrbActivationId>0 || outcomes.Contains((hit,share)) ||
                     origin.HasSeparateTrigger());
             }
             decimal amount=hit.DamageOwners.Count>0?hit.DamageOwners.Where(Indirect).Sum(c=>c.Amount):
                 Indirect(null)?hit.Blocked+hit.HpLoss:0;
+            if(doom)settledDoom+=amount;
             if(amount>0)samples.Add(new(battle,hit.Round,IndirectDamage,amount));
         }
+        // Legacy totals can prove a payout without identifying its turn.
+        decimal booked=battle.Entries.Where(e=>e.PlayerId==owner && e.Metric=="effectiveDoom").Sum(e=>e.Amount);
+        decimal missing=EffectMetrics.Uncovered(booked,settledDoom);
+        if(missing>0)samples.Add(new(battle,null,IndirectDamage,missing));
         return samples;
     }
     internal static List<Sample> ReadSource(IReadOnlyList<BattleReport> battles,UtilitySource source,
@@ -66,12 +73,13 @@ internal static class ContributionTrend
             bool relic=RelicProjection.Id(battle,source.Owner,source.Id)!=null;
             IEnumerable<StatEntry> entries=relic
                 ?RelicProjection.Entries(battle,source.Owner).GetValueOrDefault(source.Id)??[]
-                :battle.Entries.Where(e=>e.PlayerId==source.Owner && e.Source==source.Id && DeckContributions.IsDamage(e.Metric));
+                :battle.Entries.Where(e=>e.PlayerId==source.Owner && e.Source==source.Id &&
+                    (DeckContributions.IsDamage(e.Metric) || e.Metric=="effectiveDoom"));
             var amounts=entries.GroupBy(e=>e.Metric).ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Amount));
             bool Matches(string id)=>id==source.Id || relic && RelicProjection.Id(battle,source.Owner,id)==source.Id;
             foreach(var (metric,total) in amounts)
             {
-                if(samples.Any(s=>s.Battle==battle && s.Metric==metric))continue;
+                if(metric=="effectiveDoom" || samples.Any(s=>s.Battle==battle && s.Metric==metric))continue;
                 if(metric is not ("damage" or "bonus"))
                 {
                     decimal left=total;
@@ -84,20 +92,25 @@ internal static class ContributionTrend
                     if(left!=0)samples.Add(new(battle,null,metric,left));
                     continue;
                 }
-                decimal settled=0,located=0;
+                decimal settledDoom=0,located=0;
                 foreach(var hit in battle.Hits)
                 {
                     decimal share=metric=="bonus"?hit.Contributions.Where(c=>c.PlayerId==source.Owner && Matches(c.Source)).Sum(c=>c.Amount):
                         hit.DamageOwners.Count>0?hit.DamageOwners.Where(c=>c.PlayerId==source.Owner && Matches(c.Source)).Sum(c=>c.Amount):
                         hit.PlayerId==source.Owner && Matches(hit.Source)?hit.HpLoss+hit.Blocked:0;
                     if(share<=0)continue;
-                    if(metric=="damage" && EffectMetrics.IsDoom(hit.Source)){settled+=share;continue;}
-                    samples.Add(new(battle,hit.Round,metric,share));
+                    if(metric=="damage" && EffectMetrics.IsDoom(hit.Source))settledDoom+=share;
+                    bool indirect=metric=="damage" && CardBreakdown.IsIndirect(hit,source.Id);
+                    samples.Add(new(battle,hit.Round,indirect?IndirectDamage:metric,share));
                     located+=share;
                 }
-                decimal booked=metric!="damage"?0:relic?amounts.GetValueOrDefault("effectiveDoom"):
-                    battle.Entries.Where(e=>e.PlayerId==source.Owner && e.Source==source.Id && e.Metric=="effectiveDoom").Sum(e=>e.Amount);
-                decimal remainder=EffectMetrics.Uncovered(total,located+Math.Max(settled,booked));
+                decimal remainder=EffectMetrics.Uncovered(total,located);
+                if(metric=="damage" && remainder>0)
+                {
+                    decimal doom=Math.Clamp(EffectMetrics.Uncovered(amounts.GetValueOrDefault("effectiveDoom"),settledDoom),0,remainder);
+                    if(doom>0)samples.Add(new(battle,null,IndirectDamage,doom));
+                    remainder-=doom;
+                }
                 if(remainder>0)samples.Add(new(battle,null,metric,remainder));
             }
         }
@@ -142,7 +155,7 @@ internal static class ContributionTrend
         }
         bool Include(BattleReport battle,HitReport hit,Contribution? share,bool partial=false)
         {
-            if(EffectMetrics.IsDoom(hit.Source) || !partial && !seen.Add((battle,hit,share)))return false;
+            if(!partial && !seen.Add((battle,hit,share)))return false;
             var origin=EffectOrigin.FromHit(hit,share);
             bool Matches(string player,string id,string play)=>player==source.Owner && (card!=null
                 ?card.Row.Matches(battle,DeckProjection.CardSource(battle,player,id),play)
@@ -159,14 +172,13 @@ internal static class ContributionTrend
         {
             foreach(var (battle,hit,amount) in card.Row.DamageDetails)
             {
-                if(EffectMetrics.IsDoom(hit.Source))continue;
-                bool indirect=hit.DamageOwners.Count>0 || hit.Source!=card.Row.CardId && CardBreakdown.AutonomousEffect(hit.Source);
+                bool indirect=CardBreakdown.IsIndirect(hit,card.Row.CardId);
                 result.Add(new(battle,hit.Round,indirect?IndirectDamage:"damage",amount));
             }
             result.AddRange(card.Row.UnlocatedDamage.Select(d=>new Sample(d.Battle,null,"damage",d.Amount)));
             result.AddRange(card.Bonuses.Where(d=>!card.Includes(d.Key.Item1,d.Key.Item2))
                 .Select(d=>new Sample(d.Key.Item1,d.Key.Item2.Round,"bonus",d.Value)));
-            result.AddRange(card.Triggered.Where(d=>!EffectMetrics.IsDoom(d.Key.Item2.Source))
+            result.AddRange(card.Triggered
                 .Select(d=>new Sample(d.Key.Item1,d.Key.Item2.Round,"triggeredDamage",d.Value)));
             result.AddRange(card.Unlocated);
             result.AddRange(result.Where(s=>s.Metric=="triggeredDamage").Select(s=>s with {Metric=IndirectDamage}).ToList());
@@ -212,7 +224,7 @@ internal static class ContributionTrend
             return action?.Round;
         }
     }
-    internal static decimal? RoundAmount(IEnumerable<Sample> rows,int round,bool complete)
+    internal static decimal? RoundAmount(IEnumerable<Sample> rows,int round,bool complete,decimal shift=0)
     {
         decimal? total=null;
         bool hasKnown=false,hasUnknown=false;
@@ -222,28 +234,13 @@ internal static class ContributionTrend
             if(row.Round>0)hasKnown=true;
             else hasUnknown=true;
         }
-        return total??(complete && (hasKnown || !hasUnknown)?0m:null);
-    }
-    internal static decimal? WithoutDoom(BattleReport battle,string owner,int round,decimal damage)
-    {
-        decimal recorded=0,settled=0;
-        bool unknown=false;
-        foreach(var hit in battle.Hits.Where(h=>EffectMetrics.IsDoom(h.Source)))
-        {
-            decimal share=hit.DamageOwners.Count==0?(hit.PlayerId==owner?hit.HpLoss+hit.Blocked:0):
-                hit.DamageOwners.Where(p=>p.PlayerId==owner).Sum(p=>p.Amount);
-            recorded+=share;
-            if(hit.Round==round)settled+=share;
-            if(share>0 && hit.Round is not >0)unknown=true;
-        }
-        decimal booked=battle.Entries.Where(e=>e.PlayerId==owner && e.Metric=="effectiveDoom").Sum(e=>e.Amount);
-        if(round!=0 && (unknown || booked>recorded))return null;
-        return Math.Max(0,damage-(round==0?Math.Max(booked,recorded):settled));
+        if(total!=null || shift>0 || complete && (hasKnown || !hasUnknown))return (total??0)+shift;
+        return null;
     }
     internal static IEnumerable<IGrouping<int?,UtilityEffect>> ByRound(IEnumerable<UtilityEffect> effects)
         =>effects.SelectMany(Split).GroupBy(e=>e.RecordedRound);
 
-    private static IEnumerable<UtilityEffect> Split(UtilityEffect e)
+    internal static IEnumerable<UtilityEffect> Split(UtilityEffect e)
     {
         decimal remainder=e.Amount;
         if(e.AppliedByRound!=null)

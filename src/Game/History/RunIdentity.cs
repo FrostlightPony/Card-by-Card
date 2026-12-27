@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using CombatStatistics.Core;
 using HarmonyLib;
@@ -15,7 +16,7 @@ internal static class RunIdentity
     internal static IRunState? resumedRun,selectedRun;
     private static long resumedStart;
     private static int? settledFloorsAtResume;
-    private static string? localCheckpointKey;
+    private static string? localCheckpointKey,resumedCheckpoint;
     internal static string archiveKey="";
     internal static int selectedProfile=-1;
 
@@ -34,7 +35,7 @@ internal static class RunIdentity
             RoomCapture.restoredVisit=__0.CurrentMapPointHistoryEntry?.Rooms.LastOrDefault();
             resumedStart=__1.StartTime;
             settledFloorsAtResume=__1.MapPointHistory.Sum(act=>act.Count);
-            localCheckpointKey=null;
+            localCheckpointKey=resumedCheckpoint=null;
         }
     }
 
@@ -47,28 +48,29 @@ internal static class RunIdentity
             RoomCapture.restoredVisit=__0.CurrentMapPointHistoryEntry?.Rooms.LastOrDefault();
             resumedStart=__1.Run.StartTime;
             settledFloorsAtResume=__1.Run.MapPointHistory.Sum(act=>act.Count);
-            localCheckpointKey=null;
+            localCheckpointKey=resumedCheckpoint=null;
             Observe(()=>
             {
+                resumedCheckpoint=Checkpoint(__1.Run);
                 var manager=SaveManager.Instance;
-                if(!manager.IsProfileInitialized || !manager.HasMultiplayerRunSave)return;
+                if(resumedCheckpoint==null || !manager.IsProfileInitialized || !manager.HasMultiplayerRunSave)return;
                 var result=manager.LoadAndCanonicalizeMultiplayerRunSave(__1.NetService.NetId);
                 if(result.Success && result.SaveData is {} local && local.StartTime!=resumedStart &&
-                    SameCheckpoint(local,__1.Run))
+                    Checkpoint(local)==resumedCheckpoint)
                     localCheckpointKey=NativeKey(__0,local.StartTime);
             });
         }
     }
 
-    private static bool SameCheckpoint(SerializableRun a,SerializableRun b)
+    // Clients receive the host's start time on load. Compare the synchronized state
+    // from before room entry, excluding local timestamps and translated labels.
+    internal static string? Checkpoint(SerializableRun s)
     {
-        if(a.SerializableRng.Seed!=b.SerializableRng.Seed || a.CurrentActIndex!=b.CurrentActIndex ||
-            a.Ascension!=b.Ascension || a.GameMode!=b.GameMode || !a.VisitedMapCoords.SequenceEqual(b.VisitedMapCoords) ||
-            !a.MapPointHistory.SelectMany(act=>act).Any(n=>n.Rooms.Any(r=>r.TurnsTaken>0) ||
-                n.PlayerStats.Any(p=>p.AncientChoices.Any(c=>c.WasChosen) || p.EventChoices.Count>0)))return false;
-        // Map history, deck instances, relics and synchronized RNG counters describe the actual saved
-        // checkpoint, including early resumes. Local timestamps and translated display text do not.
-        static string State(SerializableRun s) => JsonSerializer.Serialize(new {
+        if(!s.MapPointHistory.SelectMany(act=>act).Any(n=>n.Rooms.Any(r=>r.TurnsTaken>0) ||
+            n.PlayerStats.Any(p=>p.AncientChoices.Any(c=>c.WasChosen) || p.EventChoices.Count>0)))return null;
+        var state=JsonSerializer.SerializeToUtf8Bytes(new {
+            s.SerializableRng.Seed,s.CurrentActIndex,s.Ascension,s.GameMode,
+            Path=s.VisitedMapCoords.Select(p=>new {p.col,p.row}),
             Rooms=s.MapPointHistory.Select(act=>act.Select(n=>n.Rooms.Select(r=>new {r.RoomType,Model=r.ModelId?.ToString(),r.TurnsTaken}))),
             Rng=s.SerializableRng.Rngs.OrderBy(k=>k.Key).Select(k=>new {k.Key,k.Value.counter}),
             Players=s.Players.OrderBy(p=>p.NetId).Select(p=>new {p.NetId,Character=p.CharacterId?.ToString(),
@@ -76,14 +78,14 @@ internal static class RunIdentity
                 Relics=JsonSerializer.Serialize(p.Relics,JsonSerializationUtility.Options),
                 Rng=p.Rng.Rngs.OrderBy(k=>k.Key).Select(k=>new {k.Key,k.Value.counter})})
         });
-        return State(a)==State(b);
+        return Convert.ToHexString(SHA256.HashData(state));
     }
 
-    internal static string SelectArchive(IRunState run)
+    internal static bool SelectArchive(IRunState run)
     {
         int profile=ModRuntime.ProfileId;
         if(profile==selectedProfile && ReferenceEquals(selectedRun,run) && ModRuntime.SelectedRunKey==archiveKey)
-            return archiveKey;
+            return true;
         bool resumed=ReferenceEquals(run,resumedRun);
         long start=resumed?resumedStart:(long)(StartTime?.GetValue(RunManager.Instance)??0L);
         string native=NativeKey(run,start);
@@ -91,10 +93,10 @@ internal static class RunIdentity
         RunArchiveData? live=null;
         if(resumed && run.Players.Count>1)
         {
-            live=new RunArchiveData {RunKey=native,Seed=run.Rng.StringSeed,Route=RoomCapture.ReadRoute(run)};
+            live=new RunArchiveData {RunKey=native,Seed=run.Rng.StringSeed,Route=RoomCapture.ReadRoute(run),PartyCheckpoint=resumedCheckpoint};
             key=ModRuntime.ResolveResume(live,localCheckpointKey);
         }
-        ModRuntime.SelectRun(key,run.Rng.StringSeed,resumed?native:null);
+        if(!ModRuntime.SelectRun(key,run.Rng.StringSeed,resumed?native:null))return false;
         if(resumed && ModRuntime.SelectedRunKey==key && settledFloorsAtResume is int settled)
         {
             ModRuntime.ResumeAtCheckpoint(settled);
@@ -103,6 +105,7 @@ internal static class RunIdentity
         if(live!=null && ModRuntime.SelectedRunKey==key)ModRuntime.RecoverMissingBattles(live);
         selectedRun=run;
         selectedProfile=profile;
-        return archiveKey=key;
+        archiveKey=key;
+        return true;
     }
 }

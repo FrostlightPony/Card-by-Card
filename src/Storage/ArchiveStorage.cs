@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 
 namespace CombatStatistics.Core;
 
@@ -34,7 +35,8 @@ internal static class ArchiveStorage
     internal static T? Read<T>(string path,JsonSerializerOptions? options=null) where T:class
     {
         if(!File.Exists(path))return null;
-        using var input=File.OpenRead(path);
+        // A background history read can finish on the old file after a save replaces it.
+        using var input=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
         if(!path.EndsWith(".gz",StringComparison.Ordinal))return JsonSerializer.Deserialize<T>(input,options);
         using var bytes=new GZipStream(input,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<T>(bytes,options);
@@ -55,9 +57,30 @@ internal static class ArchiveStorage
                 }
                 else JsonSerializer.Serialize(file,value);
             }
-            File.Move(temp,path,overwrite);
+            // Move cannot overwrite an open Windows file, even when the reader shares deletion.
+            if(overwrite && OperatingSystem.IsWindows() && File.Exists(path))
+                CommitMove(()=>File.Replace(temp,path,null));
+            else CommitMove(()=>File.Move(temp,path,overwrite));
         }
         finally { if(File.Exists(temp))File.Delete(temp); }
+    }
+
+    // Windows can briefly deny a rename while a handle is closing. Retry only the
+    // final move, yielding once and then waiting 1 ms. Persistent errors propagate.
+    internal static void CommitMove(Action move)
+    {
+        const uint accessDenied=0x80070005, sharingViolation=0x80070020, lockViolation=0x80070021,
+            unableToRemoveReplaced=0x80070497;
+        for (int attempt=0;;attempt++)
+        {
+            try { move(); return; }
+            catch (Exception error) when (attempt<2 && OperatingSystem.IsWindows() &&
+                error is IOException or UnauthorizedAccessException &&
+                unchecked((uint)error.HResult) is accessDenied or sharingViolation or lockViolation or unableToRemoveReplaced)
+            {
+                Thread.Sleep(attempt);
+            }
+        }
     }
 
     internal static void SaveHistory(string dir,RunArchiveData data)

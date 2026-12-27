@@ -14,6 +14,8 @@ using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
+using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
 using static CombatStatistics.Game.GameCapture;
@@ -217,6 +219,18 @@ internal static class RuleContributionCapture
         public int? RequestedEnergy,RequestedStars;
     }
     internal static readonly AsyncLocal<Payment?> Paying=new();
+    private sealed record Receipt(BattleLedger Ledger,int Level,int? Energy,int? Stars);
+    private static readonly ConditionalWeakTable<CardModel,Receipt> Paid=new();
+
+    internal static void AttachPayment(CardPlay play,CardPlayReport reported)
+    {
+        if(!Paid.TryGetValue(play.Card,out var receipt))return;
+        Paid.Remove(play.Card);
+        if(play.IsAutoPlay || !play.IsFirstInSeries || !ReferenceEquals(Current,receipt.Ledger) ||
+            receipt.Level!=reported.UpgradeLevel)return;
+        if(receipt.Energy==play.Resources.EnergySpent)reported.PaidEnergy=receipt.Energy;
+        if(receipt.Stars==play.Resources.StarsSpent)reported.PaidStars=receipt.Stars;
+    }
 
     [HarmonyPatch(typeof(CardModel),"SpendResources")]
     private static class CardPayment
@@ -224,6 +238,7 @@ internal static class RuleContributionCapture
         private static void Prefix(CardModel __instance,out Payment? __state)
         {
             __state=Paying.Value;
+            Paid.Remove(__instance);
             Paying.Value=Current is {} ledger?new(__instance,ledger):null;
         }
         private static void Postfix(ref Task<(int,int)> __result)
@@ -236,6 +251,17 @@ internal static class RuleContributionCapture
             if(ReferenceEquals(payment.Ledger,Current))Observe(()=>
             {
                 var (energy,stars)=paid;
+                var card=payment.Card;
+                if(card.IsUpgraded && payment.Exchange==null)
+                {
+                    // A temporary override or a second discount can mask an upgrade.
+                    bool simpleEnergy=!card.EnergyCost.CostsX && !card.EnergyCost.HasLocalModifiers &&
+                        payment.Energy.Count==0 && energy==card.EnergyCost.GetWithModifiers(CostModifiers.None);
+                    bool simpleStars=!card.HasStarCostX && CardCapture.StarModifiers(card).Count==0 &&
+                        payment.Stars.Count==0 && stars==card.BaseStarCost;
+                    if(simpleEnergy || simpleStars)Paid.AddOrUpdate(card,new(payment.Ledger,card.CurrentUpgradeLevel,
+                        simpleEnergy?energy:null,simpleStars?stars:null));
+                }
                 if(stars>0)SecondaryResourceCapture.RecordPayment(payment.Card.Owner,payment.Card,"starsSpent",stars);
                 if(payment.Exchange is {} source && payment.RequestedEnergy is int requested && requested>energy &&
                     payment.RequestedStars is int starCost && stars>starCost)
@@ -367,8 +393,30 @@ internal static class RuleContributionCapture
     [HarmonyPatch(typeof(AttackCommand),"AddResultsInternal")]
     private static class SettledHit
     {
+        private static void ExtraTargets(AttackCommand command,CardModel card,CardPlay play)
+        {
+            if(Current==null || card.TargetType!=TargetType.AllEnemies || !ReferenceEquals(card,play.Card) ||
+                !ReferenceEquals(ExecutingPlay.Value,play) || command.Results.LastOrDefault() is not {Count:>1} hits)return;
+            var targets=hits.GroupBy(DamageCapture.DamagePass.OriginalEnemy).ToList();
+            // A lethal hit can detach the enemy before AddResultsInternal runs.
+            if(!ReferenceEquals(card.Owner.Creature.CombatState,state) ||
+                targets.Any(t=>t.Key.Side!=MegaCrit.Sts2.Core.Combat.CombatSide.Enemy))return;
+            var extra=TargetExpansion.FromSingle(targets.Select(t=>t.Sum(h=>(decimal)h.TotalDamage)).ToArray());
+            if(extra==null)return;
+            // Sovereign Blade uses this power to switch its single attack to all enemies.
+            if(card is SovereignBlade && card.Owner.Creature.GetPower<SeekingEdgePower>() is {} power)
+            {
+                RuleAmount(power,"extraTargets",extra.Count,card);
+                if(extra.Damage is {} amount)RuleAmount(power,"extraTargetDamage",amount,card);
+            }
+            else if(card.IsUpgraded && Current.FindPlay(PlayerId(card.Owner),PlayId(card,play)) is {} report)
+                (report.ExpandedHits??=[]).Add(extra);
+        }
+
         private static void Postfix(AttackCommand __instance)
         {
+            if(__instance is {IsMultiTargeted:true,IsRandomlyTargeted:false,ModelSource:CardModel card,CardPlay:{} play} &&
+                (card is SovereignBlade || card.IsUpgraded))Observe(()=>ExtraTargets(__instance,card,play));
             if(!AttackRules.TryGetValue(__instance,out var steps))return;
             Observe(()=>
             {

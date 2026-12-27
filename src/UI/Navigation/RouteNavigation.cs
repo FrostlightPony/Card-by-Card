@@ -98,7 +98,7 @@ internal sealed class RouteNavigation(CombatReportOverlay overlay)
         return names.Select(name=>
         {
             seen[name]=seen.GetValueOrDefault(name)+1;
-            string label=names.Count(n=>n==name)>1?name+" #"+seen[name]:name;
+            string label=names.Count(n=>n==name)>1?name+" "+seen[name]:name;
             return EnemyVitalsText.Missing(label);
         });
     }

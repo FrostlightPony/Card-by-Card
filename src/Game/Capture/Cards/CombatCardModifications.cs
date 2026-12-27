@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using CombatStatistics.Core;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
 using static CombatStatistics.Game.GameCapture;
 
@@ -53,13 +55,15 @@ internal static partial class CardCapture
         CanRecordCardChange(card) && !ReferenceEquals(Frame?.Model,card);
 
     // Rewards and shops may modify many offers. Credit only the actual card inserted into the permanent deck.
-    private sealed record DeckOfferChange(AbstractModel Source,string Metric,int Before,int After,string Subject);
+    private sealed record DeckOfferChange(AbstractModel Source,string Metric,int Before,int After,string Subject,
+        RouteRestCard? Upgrade);
     private static readonly ConditionalWeakTable<CardModel,List<DeckOfferChange>> DeckOffers=new();
 
-    private static void DeckProviderChangedCard(AbstractModel relic,CardModel card,string metric,int before,int after,string subject="")
+    private static void DeckProviderChangedCard(AbstractModel relic,CardModel card,string metric,int before,int after,
+        string subject="",RouteRestCard? upgrade=null)
     {
-        if(card.Pile==null)DeckOffers.GetOrCreateValue(card).Add(new(relic,metric,before,after,subject));
-        else RoomCapture.SaveDeckChange(relic,card,metric,before,after,subject);
+        if(card.Pile==null)DeckOffers.GetOrCreateValue(card).Add(new(relic,metric,before,after,subject,upgrade));
+        else RoomCapture.SaveDeckChange(relic,card,metric,before,after,subject,upgrade:upgrade);
     }
 
     [HarmonyPatch]
@@ -92,7 +96,43 @@ internal static partial class CardCapture
                 retained.Push(change);
                 settled=change.Before;
             }
-            foreach(var change in retained)RoomCapture.SaveDeckChange(change.Source,card,change.Metric,change.Before,change.After,change.Subject);
+            foreach(var change in retained)RoomCapture.SaveDeckChange(change.Source,card,change.Metric,change.Before,
+                change.After,change.Subject,upgrade:change.Upgrade);
+        }
+    }
+
+    // Smith and combat upgrades sample the same fields, without invoking cost hooks.
+    internal sealed class UpgradeSample
+    {
+        private readonly Dictionary<string,decimal> values=new();
+        internal decimal? Damage {get;}
+        internal UpgradeSample(CardModel card)
+        {
+            foreach(var variable in card.DynamicVars.Values)
+            {
+                var basis=variable.BaseValue-(GrowthFor(card,variable)?.Additive??0);
+                if(variable is DamageVar && variable.Name=="Damage")Damage=basis;
+                else values[variable.Name]=basis;
+            }
+            if(!card.EnergyCost.CostsX)values["$energy"]=card.EnergyCost.GetWithModifiers(CostModifiers.None);
+            if(!card.HasStarCostX)values["$stars"]=card.BaseStarCost;
+            if(card.TargetType is TargetType.AnyEnemy or TargetType.AllEnemies)
+                values["$allEnemies"]=card.TargetType==TargetType.AllEnemies?1:0;
+        }
+
+        internal List<UpgradeStat>? ChangesTo(UpgradeSample after)
+        {
+            List<UpgradeStat>? stats=null;
+            foreach(var (key,before) in values)
+                if(after.values.TryGetValue(key,out var value) && value!=before && before>=0 && value>=0)
+                    (stats??=[]).Add(new(key,before,value));
+            return stats;
+        }
+
+        internal RouteRestCard Finish(DeckCardSnapshot before,DeckCardSnapshot face,CardModel card)
+        {
+            var after=new UpgradeSample(card);
+            return new(before,face){DamageBefore=Damage,DamageAfter=after.Damage,UpgradeStats=ChangesTo(after)};
         }
     }
 
@@ -100,18 +140,44 @@ internal static partial class CardCapture
     [HarmonyPatch(typeof(CardModel),"UpgradeInternal")]
     private static class CombatCardUpgrade
     {
-        private static void Prefix(CardModel __instance,out int? __state) =>
-            __state=ChangesExistingCard(__instance) || RoomCapture.DeckChangeSource(__instance)!=null ? __instance.CurrentUpgradeLevel : null;
+        private sealed record UpgradeState(CardModel? Previous,int? Level,UpgradeSample? Sample,DeckCardSnapshot? Deck);
+        private static void Prefix(CardModel __instance,out UpgradeState __state)
+        {
+            int? level=!ReferenceEquals(rebuilding,__instance) &&
+                (ChangesExistingCard(__instance) || RoomCapture.DeckChangeSource(__instance)!=null) ? __instance.CurrentUpgradeLevel : null;
+            UpgradeSample? sample=null;
+            DeckCardSnapshot? deck=null;
+            if(level!=null)Observe(()=>
+            {
+                sample=new(__instance);
+                if(RoomCapture.DeckChangeSource(__instance)!=null)
+                    deck=DeckCapture.SnapshotCard(__instance,DeckCapture.Identity(__instance).Id);
+            });
+            __state=new(upgrading,level,sample,deck);
+            upgrading=__instance;
+        }
+        private static void Finalizer(UpgradeState __state)=>upgrading=__state.Previous;
 
-        private static void Postfix(CardModel __instance,int? __state)
+        private static void Postfix(CardModel __instance,UpgradeState __state)
         {
             if(RoomCapture.Resting.Value!=null)Observe(()=>RoomCapture.RecordRestUpgrade(__instance));
-            if(__state is int before && __instance.CurrentUpgradeLevel>before)
+            if(__state.Level is int before && __instance.CurrentUpgradeLevel>before)
                 Observe(()=>
                 {
                     if(RoomCapture.DeckChangeSource(__instance) is {} relic)
-                        DeckProviderChangedCard(relic,__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel);
-                    else RecordCardChange(__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel);
+                    {
+                        RouteRestCard? upgrade=null;
+                        if(__state.Deck is {} original && __state.Sample is {} sample)
+                            Observe(()=>upgrade=sample.Finish(original,DeckCapture.SnapshotCard(__instance,original.InstanceId),__instance));
+                        DeckProviderChangedCard(relic,__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel,upgrade:upgrade);
+                    }
+                    else if(RecordCardChange(__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel) is {} change &&
+                        __state.Sample is {} previous)
+                    {
+                        var after=new UpgradeSample(__instance);
+                        if(previous.Damage is {} old && after.Damage is {} value && value>old)change.UpgradeDamage=new(old,value);
+                        change.UpgradeStats=previous.ChangesTo(after);
+                    }
                 });
         }
     }

@@ -25,6 +25,7 @@ internal static class ReportThemeCatalog
         new("charcoal","25282c","e9edf1","a8b4c0","80ad9b","ce8589"),
         new("forest","192f27","e7f2e8","63bd8b","9bc976","e39a77"),
         new("indigo","222842","edf0ff","8495f2","72c8bb","e594b2"),
+        new("aurora","0c1d31","eff8ff","a895ff","58e4d7","ff9778"),
         // Loosely inspired: cyan focus, misty ice surfaces and softened blue/rose.
         new("frostlit","edf8fb","354965","4ee2dc","7b9ed9","b97491",Hidden:true)
     ];
@@ -125,12 +126,7 @@ internal static class ReportThemeCatalog
             ["SourceScourge"]=Readable(warning.Lerp(positive,.5f),bg),["SourceDoomPotion"]=Rotate(positive,-.18f),
             ["SourceUnknown"]=ink.Lerp(bg,.32f)
         };
-        // Adjacent seats use opposing hues, even when the theme's seeds are very similar.
-        var player=Color.FromHsv(accent.H,Math.Clamp(accent.S,.60f,.76f),dark?.94f:.78f);
-        colors["Player1"]=Rotate(player,0);
-        colors["Player2"]=Rotate(player,.50f);
-        colors["Player3"]=Rotate(player,.25f);
-        colors["Player4"]=Rotate(player,.75f);
+        for(int seat=0;seat<4;seat++)colors["Player"+(seat+1)]=PlayerColor(accent,bg,seat);
         for(int i=3;i<=12;i++)colors["Series"+i]=Rotate(accent,(i-2)*.618034f);
         for(int i=1;i<=4;i++)
         {
@@ -140,6 +136,15 @@ internal static class ReportThemeCatalog
         return colors;
 
         Color Rotate(Color basis,float offset)=>Category(basis,bg,offset);
+    }
+
+    // Keep opposing hues for adjacent seats. Large fills follow the user's saturation
+    // without forcing a muted custom accent to become a vivid chart color.
+    internal static Color PlayerColor(Color accent,Color background,int seat)
+    {
+        float offset=seat switch {0=>0,1=>.5f,2=>.25f,3=>.75f,_=>.125f+(seat-4)*.618034f};
+        var fill=Color.FromHsv((accent.H+offset)%1,.28f+.24f*accent.S,IsDark(background)?.82f:.64f);
+        return Readable(fill,background);
     }
 
     internal static Color Category(Color basis,Color background,float offset)

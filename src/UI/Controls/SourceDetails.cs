@@ -24,7 +24,7 @@ internal sealed class SourceDetails
     internal string ScopeKey=>(selection.AllRounds?"all-rounds":selection.Round?.ToString()??"unknown-round")+":"+(selection.Play??"all-plays");
 
     internal VBoxContainer Content { get; }
-    internal Button? SelectedPlayButton { get; private set; }
+    internal HBoxContainer? PlaySequence { get; private set; }
     private readonly Action refresh;
     private readonly Action refreshPlay;
     private HFlowContainer? summary;
@@ -57,18 +57,22 @@ internal sealed class SourceDetails
         var active=choices.FirstOrDefault(c=>c.Index==selected)??choices[0];
         if(selection.Requested)
         {
-            active=choices.FirstOrDefault(c=>c.Battle==selection.Battle && (selection.AllRounds || c.Round==selection.Round))??active;
+            var requested=choices.FirstOrDefault(c=>c.Battle==selection.Battle && (selection.AllRounds || c.Round==selection.Round))
+                ??choices.FirstOrDefault(c=>c.Battle==selection.Battle);
+            if(requested==null && selection.Battle!=null)
+            {
+                Content.AddChild(new Label {Text=ModText.Get("details.emptySelection")});
+                return [];
+            }
+            active=requested??active;
             select(active.Index);
             selection.Requested=false;
         }
         var battles=choices.GroupBy(c=>c.Battle).ToList();
         int battleIndex=battles.FindIndex(g=>g.Key==active.Battle);
         var rounds=battles[battleIndex].GroupBy(c=>c.Round).OrderBy(g=>g.Key??int.MaxValue).ToList();
-        if(!ReferenceEquals(selection.Battle,active.Battle))
-        {
-            selection.Reset();
-            selection.Battle=active.Battle;
-        }
+        // Opening the first play must not filter the chart or sibling results to its fight.
+        if(selection.Battle!=null && selection.Battle!=active.Battle)selection.Reset();
         var battleChoices=battles[battleIndex].ToList();
         bool MatchesRound(Choice choice)=>selection.AllRounds || choice.Round==selection.Round;
         void RefreshSelection(bool playOnly=false)
@@ -80,18 +84,27 @@ internal sealed class SourceDetails
 
         void Pick(Choice choice)
         {
+            selection.Reset();
+            selection.Battle=choice.Battle;
             select(choice.Index);
             refresh();
         }
 
+        int number=0;
+        var plays=battleChoices.GroupBy(c=>c.Play).Select(group=>
+        {
+            int? index=recordedPlayNumber!=null?recordedPlayNumber(group.First()):
+                group.Key.StartsWith("play:",StringComparison.Ordinal)?++number:null;
+            return (group.Key,Number:index,Visible:group.Any(MatchesRound));
+        }).ToList();
         var names=active.Battle.Enemies.Select(e=>CombatReportOverlay.ModelLabel("MONSTER",e.ModelId,e.Name))
             .Where(name=>name.Length>0).Distinct().ToList();
-        var title=new Label {Text=names.Count>0?string.Join(" · ",names):
+        var title=new Label {Text=names.Count>0?string.Join(GameLabels.English?", ":"、",names):
             CombatReportOverlay.ModelLabel("ENCOUNTER",active.Battle.EncounterId,active.Battle.Name),
             ClipText=true,CustomMinimumSize=new Vector2(120,0)};
-        var floor=new Label {Text=GameLabels.Floor(active.Battle.Floor)+" · "+ModText.Get("route.fight")};
+        var floor=new Label {Name="DetailLocation",Text=GameLabels.Floor(active.Battle.Floor)};
         floor.AddThemeColorOverride("font_color",ReportPalette.Muted);
-        ReportHints.Set(title,title.Text);
+        ReportHints.WhenClipped(title);
 
         Button Arrow(string caption,int index)
         {
@@ -101,81 +114,44 @@ internal sealed class SourceDetails
         }
 
         var strip=new ReportNavigationStrip("DetailNavigation",title,floor,
-            battles.Count>1?Arrow("‹",battleIndex-1):null,battles.Count>1?Arrow("›",battleIndex+1):null);
+            battles.Count>1?Arrow("‹",battleIndex-1):null,battles.Count>1?Arrow("›",battleIndex+1):null,stacked:true);
         strip.SetBackground(CombatReportOverlay.Plate(ReportPalette.Route,ReportPalette.Rule,5));
         strip.Scroll.Name="DetailRounds";
         Content.AddChild(strip.Root);
 
-        void AddRoundOption(bool all,int? round)
+        void PickRound(bool all,int? round)
         {
-            string caption=all?ModText.Get("details.allRounds"):
-                round is int number?ModText.Get("damage.round",number):ModText.Get("damage.unknownRound");
-            bool isSelected=all?selection.AllRounds:!selection.AllRounds && round==selection.Round;
-            var button=CombatReportOverlay.ActionButton("",()=>
-            {
-                selection.AllRounds=all;
-                selection.Round=round;
-                RefreshSelection();
-            });
-            button.AccessibilityName=caption;
-            button.CustomMinimumSize=new Vector2(88,72);
-            button.ToggleMode=true;
-            RouteNavigation.StyleRouteChoice(button);
-            strip.AddNode(button);
-            var tile=new VBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore,Alignment=BoxContainer.AlignmentMode.Center};
-            button.AddChild(tile);
-            tile.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-            var badge=new PanelContainer {MouseFilter=Control.MouseFilterEnum.Ignore,
-                SizeFlagsHorizontal=Control.SizeFlags.ShrinkCenter,CustomMinimumSize=new Vector2(32,32)};
-            badge.AddThemeStyleboxOverride("panel",CombatReportOverlay.Plate(ReportPalette.ButtonFace,ReportPalette.GoldLine,12));
-            tile.AddChild(badge);
-            badge.AddChild(new Label {Text=all?"Σ":round?.ToString()??"?",HorizontalAlignment=HorizontalAlignment.Center,
-                VerticalAlignment=VerticalAlignment.Center,MouseFilter=Control.MouseFilterEnum.Ignore});
-            var label=new Label {Text=caption,HorizontalAlignment=HorizontalAlignment.Center,MouseFilter=Control.MouseFilterEnum.Ignore};
-            label.AddThemeFontSizeOverride("font_size",18);
-            tile.AddChild(label);
-            button.CustomMinimumSize=new Vector2(Math.Max(88,label.GetCombinedMinimumSize().X+12),72);
-            button.SetPressedNoSignal(isSelected);
-            if(isSelected)Callable.From(()=>
-            {
-                if(GodotObject.IsInstanceValid(button) && button.IsInsideTree())strip.Scroll.EnsureControlVisible(button);
-            }).CallDeferred();
+            selection.Battle=active.Battle;
+            selection.AllRounds=all;
+            selection.Round=round;
+            selection.Play=null;
+            RefreshSelection();
         }
 
-        AddRoundOption(true,null);
-        foreach(var round in rounds)AddRoundOption(false,round.Key);
-
-        var playChoices=battleChoices.GroupBy(c=>c.Play).ToList();
-        if(recordedPlayNumber!=null)playChoices=playChoices.OrderBy(play=>recordedPlayNumber(play.First())??int.MaxValue).ToList();
-        if(playChoices.Count>0)
+        plays.RemoveAll(p=>!p.Visible);
+        if(recordedPlayNumber!=null)plays=plays.OrderBy(p=>p.Number??int.MaxValue).ToList();
+        void PickPlay(string? play)
         {
-            var playLine=new HFlowContainer {Name="DetailPlays"};
-            Content.AddChild(playLine);
-            void AddPlayOption(string? play,string caption)
-            {
-                var button=CombatReportOverlay.ActionButton(caption,()=>
-                {
-                    selection.Play=play;
-                    RefreshSelection(playOnly:true);
-                });
-                button.ClipText=false;
-                button.ToggleMode=true;
-                bool isSelected=play==selection.Play;
-                button.SetPressedNoSignal(isSelected);
-                if(isSelected)SelectedPlayButton=button;
-                playLine.AddChild(button);
-            }
-            AddPlayOption(null,ModText.Get("details.allPlays"));
-            int playNumber=0;
-            foreach(var play in playChoices)
-            {
-                var first=play.First();
-                int? number=recordedPlayNumber!=null?recordedPlayNumber(first):
-                    play.Key.StartsWith("play:",StringComparison.Ordinal)?++playNumber:null;
-                string label=number is {} index?ModText.Get("damage.playNumber",index):ModText.Get("damage.unknownPlay");
-                AddPlayOption(play.Key,label);
-            }
+            selection.Battle=active.Battle;
+            selection.Play=play;
+            RefreshSelection(playOnly:true);
         }
+
+        int turn=selection.AllRounds?-1:rounds.FindIndex(g=>g.Key==selection.Round);
+        var turns=ReportPages.Sequence("RoundSequence",turn,rounds.Count,
+            i=>PickRound(i<0,i<0?null:rounds[i].Key),ModText.Get("details.allRounds"));
+        if(turn>=0 && rounds[turn].Key!=turn+1)
+            floor.Text+="    "+(rounds[turn].Key is int r?ModText.Get("damage.round",r):ModText.Get("damage.unknownRound"));
+        var controls=new VBoxContainer();
+        strip.AddNode(controls);
+        controls.AddChild(turns);
+        int play=plays.FindIndex(p=>p.Key==selection.Play);
+        PlaySequence=ReportPages.Sequence("DetailPlays",play,plays.Count,
+            i=>PickPlay(i<0?null:plays[i].Key),ModText.Get("details.allPlays"));
+        if(play>=0 && (!selection.AllRounds || plays[play].Number!=play+1))
+            floor.Text+="    "+(plays[play].Number is int n?ModText.Get("damage.playNumber",n):ModText.Get("damage.unknownPlay"));
+        controls.AddChild(PlaySequence);
+
         var result=battleChoices.Where(c=>MatchesRound(c) && (selection.Play==null || c.Play==selection.Play)).ToList();
         if(result.Count==0)Content.AddChild(new Label {Text=ModText.Get("details.emptySelection")});
         return result;

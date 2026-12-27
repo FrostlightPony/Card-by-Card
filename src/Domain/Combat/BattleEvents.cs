@@ -59,6 +59,13 @@ public sealed partial class BattleLedger
         decimal blocked, decimal hpLoss, decimal? raw = null, decimal? modified = null, string formula = "",
         IReadOnlyList<DamageModifier>? modifiers = null, decimal? cap = null, decimal? available = null,
         string triggerPlayerId = "", string playId="", string triggerPlayId="")
+        => RecordHit(playerId,targetId,source,trigger,blocked,hpLoss,raw,modified,formula,modifiers,cap,available,
+            triggerPlayerId,playId,triggerPlayId,null);
+
+    internal HitReport RecordHit(string playerId,string targetId,string source,string trigger,
+        decimal blocked,decimal hpLoss,decimal? raw,decimal? modified,string formula,
+        IReadOnlyList<DamageModifier>? modifiers,decimal? cap,decimal? available,
+        string triggerPlayerId,string playId,string triggerPlayId,DamageModifier? growth)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(blocked);
         ArgumentOutOfRangeException.ThrowIfNegative(hpLoss);
@@ -69,7 +76,7 @@ public sealed partial class BattleLedger
         Report.Hits.Add(hit);
         BookDamage(hit);
         if (modifiers != null && raw.HasValue)
-            AttributeModifiers(hit, modifiers, raw.Value, cap, available);
+            AttributeModifiers(hit, modifiers, raw.Value, cap, available, growth);
         return hit;
     }
 

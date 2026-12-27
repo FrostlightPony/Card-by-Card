@@ -10,20 +10,45 @@ internal sealed partial class HudCardRow : HBoxContainer
     internal LiveDeck.Entry Entry { get; private set; }=null!;
     internal PileType Pile { get; private set; }
 
-    internal static float CopiesWidth(Font font,int count,int size)=>
-        count>1?font.GetStringSize("×"+count,fontSize:size-2).X+5:0;
+    private const int Gap=5;
+    private static string Title(LiveDeck.Entry entry)=>entry.Name.Length>0?entry.Name:GameLabels.Name(entry.Card.Id.ToString());
+
+    internal int ListWidth=>Mathf.CeilToInt(GetMinimumSize().X);
+
+    internal void FitList(float width)
+    {
+        CustomMinimumSize=new(width,0);
+        if(ListWidth<=width)return;
+
+        var title=GetNode<Label>("CardName");
+        string full=title.Text;
+        title.AccessibilityName=full;
+        int mark=full.LastIndexOf('+');
+        if(mark>0 && (mark==full.Length-1 || int.TryParse(full.AsSpan(mark+1),out _)))
+        {
+            var upgrade=(Label)title.Duplicate();
+            upgrade.Name="Upgrade";
+            upgrade.Text=full[mark..];
+            upgrade.AccessibilityName="";
+            AddChild(upgrade);
+            MoveChild(upgrade,title.GetIndex()+1);
+            title.Text=full[..mark];
+        }
+        title.SizeFlagsHorizontal=SizeFlags.ExpandFill;
+        title.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsisForce;
+    }
 
     internal static float TileHeight(Control parent,int size)=>
         size+12+Mathf.Ceil(parent.GetThemeFont("font").GetHeight(size));
 
-    internal static void Add(Container parent,LiveDeck.Entry entry,float cellWidth,int size,PileType pile,bool tile=false,bool showTitle=true,float tileHeight=0,float tileArtHeight=0)
+    internal static HudCardRow Add(Container parent,LiveDeck.Entry entry,float cellWidth,int size,PileType pile,bool tile=false,bool showTitle=true,float tileHeight=0,float tileArtHeight=0)
     {
         float height=tile?(tileHeight>0?tileHeight:TileHeight(parent,size)):0;
         var row=new HudCardRow {Name=pile==PileType.Hand?"HandCard":"LiveDeckCard",Entry=entry,Pile=pile,
             CustomMinimumSize=new Vector2(cellWidth,height),
             SizeFlagsHorizontal=tile?SizeFlags.ShrinkBegin:SizeFlags.ExpandFill,MouseFilter=MouseFilterEnum.Pass};
         parent.AddChild(row);
-        row.AddThemeConstantOverride("separation",5);
+        row.AddThemeConstantOverride("separation",Gap);
         Container content=row;
         if(tile)
         {
@@ -50,12 +75,11 @@ internal sealed partial class HudCardRow : HBoxContainer
             emblem.OffsetTop=emblem.OffsetLeft=-Math.Min(18,artHeight);
         }
         string countText=entry.Count>1?"×"+entry.Count:"";
-        float countWidth=CopiesWidth(font,entry.Count,size);
-        var title=new Label {Name="CardName",Visible=showTitle,Text=entry.Name.Length>0?entry.Name:GameLabels.Name(entry.Card.Id.ToString()),
-            CustomMinimumSize=new Vector2(tile?cellWidth:Math.Min(font.GetStringSize(entry.Name,fontSize:size).X,
-                Math.Max(0,cellWidth-artHeight*1.4f-5-countWidth)),0),
+        var title=new Label {Name="CardName",Visible=showTitle,Text=Title(entry),
+            CustomMinimumSize=new Vector2(tile?cellWidth:0,0),
             HorizontalAlignment=tile?HorizontalAlignment.Center:HorizontalAlignment.Left,
-            TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis,SizeFlagsHorizontal=Control.SizeFlags.ShrinkBegin,
+            TextOverrunBehavior=tile?TextServer.OverrunBehavior.TrimEllipsis:TextServer.OverrunBehavior.NoTrimming,
+            SizeFlagsHorizontal=Control.SizeFlags.ShrinkBegin,
             MouseFilter=Control.MouseFilterEnum.Ignore};
         title.AddThemeFontSizeOverride("font_size",size);
         content.AddChild(title);
@@ -64,5 +88,7 @@ internal sealed partial class HudCardRow : HBoxContainer
         copies.AddThemeFontSizeOverride("font_size",size-2);
         copies.ThemeTypeVariation="ReportMuted";
         content.AddChild(copies);
+        if(!tile && cellWidth>0)row.FitList(cellWidth);
+        return row;
     }
 }

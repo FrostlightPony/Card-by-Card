@@ -155,6 +155,7 @@ internal static class ReportIcons
             "moon"=>"M20.8 14.1A9 9 0 0 1 9.9 3.2 9 9 0 1 0 20.8 14.1Z",
             "close"=>"M5 5l14 14 M5 19L19 5",
             "windows"=>"M3 4h14v12H3z M3 8h14 M7 20h14V8",
+            "book"=>"M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6v14",
             "emptyPotion"=>"M9 3h6 M10 3v6a6.5 6.5 0 1 0 4 0V3 M10 6h4",
             "keyboard"=>"M2 5h20v14H2z M5 9h1m3 0h1m3 0h1m3 0h1 M5 12h1m3 0h1m3 0h1m3 0h1 M7 15h10",
             "transfer"=>"M7 3v14m-4-4 4 4 4-4 M17 21V7m-4 4 4-4 4 4",

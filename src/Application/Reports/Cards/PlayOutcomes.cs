@@ -10,7 +10,7 @@ internal enum PlayLink { Direct,Created,Extra }
 // A linked play can appear under different providers. Keep evidence on the
 // result so the source ranking can count a hit or an activation once.
 internal readonly record struct PlayOutcome(CardPlayReport Play,string Metric,decimal Amount,int? Round,
-    HitReport? Hit=null,Contribution? Share=null,int Activation=0,DarkChargePart? Charge=null);
+    HitReport? Hit=null,Contribution? Share=null,int Activation=0,DarkChargePart? Charge=null,BlockTrigger? Block=null);
 
 internal static class PlayOutcomes
 {
@@ -24,7 +24,6 @@ internal static class PlayOutcomes
         var bonuses=new Dictionary<CardPlayReport,decimal>();
         foreach(var hit in battle.Hits)
         {
-            if(EffectMetrics.IsDoom(hit.Source))continue;
             foreach(var part in hit.Contributions)
                 if(part.Amount!=0 && plays.TryGetValue((part.PlayerId,part.PlayId),out var provider) &&
                     (!direct || part.Source==provider.CardId))
@@ -35,9 +34,17 @@ internal static class PlayOutcomes
             if(hit.DamageOwners.Count>0)
             {
                 foreach(var part in hit.DamageOwners)
-                    if(part.Amount>0 && plays.TryGetValue((part.PlayerId,part.PlayId),out var owner) &&
-                        (!direct || part.Source==owner.CardId))
+                {
+                    if(part.Amount<=0)continue;
+                    if(plays.TryGetValue((part.PlayerId,part.PlayId),out var owner) && (!direct || part.Source==owner.CardId))
                         yield return new(owner,"damage",part.Amount,hit.Round,hit,part);
+                    // An attack made by a generated card can apply Doom through a persistent power.
+                    if(link!=PlayLink.Created || !EffectMetrics.IsDoom(hit.Source))continue;
+                    var origin=EffectOrigin.FromHit(hit,part);
+                    if(plays.TryGetValue((origin.TriggerPlayerId,origin.TriggerPlayId),out var trigger) &&
+                        trigger!=owner && trigger.CardId==origin.Trigger)
+                        yield return new(trigger,"damage",part.Amount,hit.Round,hit,part);
+                }
                 continue;
             }
             var key=(hit.PlayerId,hit.PlayId);
@@ -74,8 +81,8 @@ internal static class PlayOutcomes
                     (e.Source.Id==play.CardId || !direct && e.Orb!=null) &&
                     (!direct || EffectMetrics.IsDirectResult(e.Metric)));
                 foreach(var round in ContributionTrend.ByRound(eligible))
-                foreach(var (metric,amount,activation) in OrbProjection.Outcomes(round))
-                    if(amount!=0)yield return new(play,metric,amount,round.Key,Activation:activation);
+                foreach(var (metric,amount,activation,block) in OrbProjection.Outcomes(round))
+                    if(amount!=0)yield return new(play,metric,amount,round.Key,Activation:activation,Block:block);
             }
         }
     }

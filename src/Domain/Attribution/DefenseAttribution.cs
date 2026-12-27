@@ -84,7 +84,7 @@ public static class DefenseAttribution
             return shares;
         }
         shares = BattleLedger.Allocate(owners, amount);
-        foreach (var share in shares) share.EffectSource = effect.Source;
+        if(effect.Source.Length>0)foreach (var share in shares) share.EffectSource = effect.Source;
         return shares;
     }
 }

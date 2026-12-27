@@ -118,6 +118,8 @@ public sealed class BattleReport : IJsonOnDeserialized
     public int TeamSupportCaptureVersion { get; set; }
     public int TeamCardCaptureVersion { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TracksCardDamage { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public int TurnCaptureVersion { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public List<TurnSpan>? TeamTurns { get; set; }
@@ -181,6 +183,8 @@ public sealed class RelicReport
 {
     public string ModelId { get; set; } = "";
     public string Name { get; set; } = "";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<TurnSpan>? HeldTurns { get; set; }
 }
 
 public enum EffectTiming { Unspecified = 0, OnPlay = 1, TurnStart = 2, Deferred = 3 }
@@ -249,6 +253,12 @@ public sealed class HitReport
     public decimal Blocked { get; set; }
     public decimal HpLoss { get; set; }
     public decimal? Raw { get; set; }
+    // Raw still contains gains already written to the card. Only direct reads
+    // of the main damage variable can support a later upgrade comparison.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? CardDamageBase { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<CardGrowthStep>? GrowthSteps { get; set; }
     public decimal? Modified { get; set; }
     public string Formula { get; set; } = "";
     public List<Contribution> Contributions { get; set; } = new();
@@ -275,6 +285,8 @@ public sealed class Contribution
     public string TriggerPlayId { get; set; } = "";
     public string PlayId { get; set; } = "";
     public decimal? StatusStacks { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? AppliedRound { get; set; }
     public string EffectSource { get; set; } = "";
     public string PlayerId { get; set; } = "";
     public string Source { get; set; } = "";
@@ -303,6 +315,14 @@ public sealed class GeneratedCardReport
 
 public sealed class CardChangeReport
 {
+    internal static bool IsBaseValue(string metric)=>metric is "cardDamageIncrease" or "cardDamageDecrease"
+        or "cardBlockIncrease" or "cardBlockDecrease";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public DamageUpgrade? UpgradeDamage { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? PlaysAtUpgrade { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<UpgradeStat>? UpgradeStats { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int? Paid { get; set; }
     public string SourcePlayId { get; set; } = "";
@@ -326,6 +346,12 @@ public sealed class CardChangeReport
     public decimal After { get; set; }
 }
 
+public sealed record DamageUpgrade(decimal Before,decimal After);
+public sealed record UpgradeStat(string Field,decimal Before,decimal After);
+public sealed record CardGrowthStep(string Field,decimal Amount,int Count);
+public sealed record CardBlockGrant(decimal Base,decimal Modified,decimal Multiplier,decimal Gained);
+public sealed record AdditionalTargets(int Count,decimal? Damage);
+
 public sealed class EffectBalance
 {
     public string Target { get; set; } = "";
@@ -335,6 +361,14 @@ public sealed class EffectBalance
 
 public sealed class CardPlayReport
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<AdditionalTargets>? ExpandedHits { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<CardBlockGrant>? BlockGrants { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? PaidEnergy { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public int? PaidStars { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Retrieved { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]

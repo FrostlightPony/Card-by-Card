@@ -12,6 +12,7 @@ using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs.History;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Runs;
 using static CombatStatistics.Game.GameCapture;
 
@@ -48,6 +49,8 @@ internal static partial class RoomCapture
         AccessTools.PropertyGetter(typeof(EventModel), "InitialPortraitPath")?.CreateDelegate<Func<EventModel,string>>();
     private static readonly Func<EventModel,string>? PhobiaPortraitPath =
         AccessTools.PropertyGetter(typeof(EventModel), "InitialPhobiaModePortraitPath")?.CreateDelegate<Func<EventModel,string>>();
+    internal static string EventPortraitPath(EventModel model,bool phobia)=>
+        (phobia?PhobiaPortraitPath:PortraitPath)?.Invoke(model)??"";
 
     internal static void SelectAndSyncRoute(RunState run) => Observe(() =>
     {
@@ -60,10 +63,13 @@ internal static partial class RoomCapture
         SyncRoute();
     });
 
-    internal static void SyncRoute() => Observe(() =>
+    internal static void SyncRoute(SerializableRun? save=null) => Observe(() =>
     {
         if (RunManager.Instance.DebugOnlyGetState() is not { } run || !ReferenceEquals(run,RunIdentity.selectedRun) ||
             ModRuntime.SelectedRunKey!=RunIdentity.archiveKey || RunIdentity.selectedProfile!=ModRuntime.ProfileId) return;
+        // Clients build a replay snapshot even when only the host writes a save.
+        if(save!=null && RunManager.Instance.NetService.Type==NetGameType.Client)
+            Observe(()=>ModRuntime.SetPartyCheckpoint(RunIdentity.Checkpoint(save)));
         ModRuntime.SetRoute(ReadRoute(run));
     });
 
@@ -109,13 +115,16 @@ internal static partial class RoomCapture
     }
 
     internal static void SaveDeckChange(AbstractModel source,CardModel card,string metric,int before,int after,
-        string subject="",DeckCardSnapshot? original=null)
+        string subject="",DeckCardSnapshot? original=null,RouteRestCard? upgrade=null)
     {
         var face=DeckCapture.SnapshotCard(card,DeckCapture.Identity(card).Id);
+        if(upgrade?.After?.RunInstanceId!=face.RunInstanceId || face.UpgradeLevel!=after)upgrade=null;
         SaveRoomEffect(source,room=>(source is CardModel?room.CardChanges:room.RelicCardChanges).Add(new() {
             Source=SourceId(source),PlayerId=PlayerId(Owner(source)!),SourceCard=source is CardModel c?DeckCapture.SnapshotCard(c,DeckCapture.Identity(c).Id):null,
             RecipientId=PlayerId(card.Owner),Card=face,DeckInstanceId=face.InstanceId,Origin="deck",
-            BeforeCard=original,Metric=metric,Before=before,After=after,Subject=subject}));
+            BeforeCard=original??upgrade?.Before,Metric=metric,Before=before,After=after,Subject=subject,
+            UpgradeStats=upgrade?.UpgradeStats,UpgradeDamage=upgrade is {DamageBefore:{} start,DamageAfter:{} end} && end>start?
+                new(start,end):null}));
     }
 
     internal static List<RouteNodeReport> ReadRoute(IRunState run)
@@ -155,8 +164,8 @@ internal static partial class RoomCapture
                             savedRoom.TitleTable = label.LocTable;
                             savedRoom.TitleKey = label.LocEntryKey;
                             if (label.Exists()) savedRoom.TitleText = label.GetFormattedText();
-                            savedRoom.PortraitPath = PortraitPath?.Invoke(model) ?? "";
-                            if (model.HasPhobiaModePortrait) savedRoom.PhobiaPortraitPath = PhobiaPortraitPath?.Invoke(model) ?? "";
+                            savedRoom.PortraitPath = EventPortraitPath(model,false);
+                            if (model.HasPhobiaModePortrait) savedRoom.PhobiaPortraitPath = EventPortraitPath(model,true);
                         });
                     node.Rooms.Add(savedRoom);
                 }
@@ -282,5 +291,5 @@ internal static partial class RoomCapture
     private static class RouteRunEnded { private static void Postfix() => SyncRoute(); }
 
     [HarmonyPatch(typeof(RunManager), nameof(RunManager.ToSave))]
-    private static class RouteSaved { private static void Postfix() => SyncRoute(); }
+    private static class RouteSaved { private static void Postfix(SerializableRun __result) => SyncRoute(__result); }
 }

@@ -23,16 +23,7 @@ internal sealed partial class HudWorkspace
     internal static VBoxContainer OperationHelp(VBoxContainer parent,string name,string heading)
     {
         parent.CustomMinimumSize=new Vector2(404,0);
-        var panel=new PanelContainer {Name=name+"Panel",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical=Control.SizeFlags.ShrinkBegin};
-        var plate=Plate(ReportPalette.EdgeBackground,ReportPalette.Rule,6);
-        plate.ContentMarginLeft=plate.ContentMarginRight=20;
-        plate.ContentMarginTop=plate.ContentMarginBottom=16;
-        panel.AddThemeStyleboxOverride("panel",plate);
-        parent.AddChild(panel);
-        var help=new VBoxContainer {Name=name+"Help",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
-        help.AddThemeConstantOverride("separation",7);
-        panel.AddChild(help);
+        var help=ReportColumns.AddHelp(parent,name);
         var title=HudRankings.HudText(heading,22);
         title.AddThemeColorOverride("font_color",ReportPalette.Ink);
         help.AddChild(title);

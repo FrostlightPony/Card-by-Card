@@ -17,7 +17,7 @@ internal sealed partial class CardDetails(CombatReportOverlay overlay)
     {
         var toggle=overlay.Section(parent,key,title,body=>NumberedDetails.Draw(body,records,0,draw,hint),
             defaultOpen:false,viewState:overlay.Contribution.utilityActionFolds,headerRight:CardDetailSummary(count,metrics?.Take(2).ToList(),battles,owner),
-            headerIcon:RecordedCardArt(face,cardId));
+            headerIcon:RecordedCardArt(face,cardId),local:true);
         ReportInspection.BindSourceInspection(toggle,cardId,face);
         return toggle;
     }
@@ -60,13 +60,13 @@ internal sealed partial class CardDetails(CombatReportOverlay overlay)
         if(face.UpgradeLevel>0)
         {
             AddMetricBadges(strip,[("cardUpgraded",ReportLabels.MetricName("cardUpgraded"),face.UpgradeLevel>1?N(face.UpgradeLevel):"")],
-                battles,owner,nodeName:"FaceUpgrade",explanation:RoomPage.DescriptionText(face.DescriptionText));
+                battles,owner,nodeName:"FaceUpgrade",explanation:RoomPage.CardDescriptionText(face.DescriptionText));
             ReportInspection.BindSourceInspection(strip.GetChild<Control>(-1),face.CardId,face);
         }
         if(id.Length>0)
         {
             string kind="cardEnchanted",name=ReportLabels.MetricName(kind);
-            string text=RoomPage.DescriptionText(face.DescriptionText);
+            string text=RoomPage.CardDescriptionText(face.DescriptionText);
             if(RoomPage.RoomModel(id) is MegaCrit.Sts2.Core.Models.EnchantmentModel enchant)
             {
                 if(RoomPage.ItemTexture("",id)!=null)kind=id;

@@ -26,7 +26,7 @@ internal static partial class RoomCapture
     internal sealed record RestChoice(Player Actor,MapPointHistoryEntry Point,int Room,string Option)
     {
         internal readonly Dictionary<CardModel,RouteRestCard> Cards=new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
-        internal readonly Dictionary<CardModel,decimal> BaseDamage=new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        internal readonly Dictionary<CardModel,CardCapture.UpgradeSample> Before=new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
         internal readonly Dictionary<string,int> Healing=new();
         internal AbstractModel? Continuation,ExtraAction;
         internal readonly Dictionary<Creature,List<RuleContributionCapture.Adjustment>> HealSteps=new();
@@ -145,7 +145,7 @@ internal static partial class RoomCapture
             {
                 if(choice.Cards.ContainsKey(card))continue;
                 choice.Cards.Add(card,new(DeckCapture.SnapshotCard(card,DeckCapture.Identity(card).Id)));
-                if(RestDamage(card) is decimal before)choice.BaseDamage.Add(card,before);
+                Observe(()=>choice.Before[card]=new(card));
             }
         });
     }
@@ -157,27 +157,16 @@ internal static partial class RoomCapture
             choice.Continuation=__instance;
     }
 
-    private static decimal? RestDamage(CardModel card)
-    {
-        decimal? value=null;
-        Observe(()=>
-        {
-            if(card.DynamicVars.TryGetValue("Damage",out var variable) && variable is DamageVar damage)
-                value=damage.BaseValue;
-        });
-        return value;
-    }
-
     internal static void RecordRestUpgrade(CardModel card)
     {
         if(Resting.Value is {} rest && rest.Cards.TryGetValue(card,out var offered) &&
             card.CurrentUpgradeLevel>offered.Before.UpgradeLevel)
-            rest.Cards[card]=offered with
-            {
-                After=DeckCapture.SnapshotCard(card,offered.Before.InstanceId),
-                DamageBefore=rest.BaseDamage.TryGetValue(card,out var before)?before:null,
-                DamageAfter=RestDamage(card)
-            };
+        {
+            var face=DeckCapture.SnapshotCard(card,offered.Before.InstanceId);
+            rest.Cards[card]=offered with {After=face};
+            if(rest.Before.TryGetValue(card,out var before))
+                Observe(()=>rest.Cards[card]=before.Finish(offered.Before,face,card));
+        }
     }
 
     [HarmonyPatch(typeof(CreatureCmd),nameof(CreatureCmd.Heal),[typeof(Creature),typeof(decimal),typeof(bool)])]

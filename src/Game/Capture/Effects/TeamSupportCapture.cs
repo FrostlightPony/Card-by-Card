@@ -70,50 +70,54 @@ internal static class TeamSupportCapture
             CardCapture.AddingGenerated.Value=Current==null?null:new();
         }
         private static void Finalizer(CardCapture.GeneratedCostBatch? __state)=>CardCapture.AddingGenerated.Value=__state;
-        private static void Postfix(Player creator,ref Task<IReadOnlyList<CardPileAddResult>> __result)
+        private static void Postfix(Player? creator,ref Task<IReadOnlyList<CardPileAddResult>> __result)
         {
             if(state==null || Current==null) return;
             var ledger=Current;
-            var source=Frame?.Model ?? Trigger();
+            var source=EffectSource(creator) ?? Trigger();
+            bool enemy=EnemySource(source);
+            var giver=enemy?null:Owner(source)??creator;
             var play=source is CardModel?SourcePlay(source):PlayId(Trigger());
-            var origins=source is PowerModel power?PowerOrigins(power):null;
+            var origins=!enemy && source is PowerModel power?PowerOrigins(power):null;
             var costs=CardCapture.AddingGenerated.Value;
-            if(__result.IsCompletedSuccessfully) Read(__result.Result,ledger,source,creator,play,origins,costs);
-            else __result=After(__result,ledger,source,creator,play,origins,costs);
+            if(__result.IsCompletedSuccessfully) Read(__result.Result,ledger,source,giver,play,origins,costs);
+            else __result=After(__result,ledger,source,giver,play,origins,costs);
         }
         private static async Task<IReadOnlyList<CardPileAddResult>> After(Task<IReadOnlyList<CardPileAddResult>> original,
-            BattleLedger ledger,AbstractModel? source,Player creator,string play,IReadOnlyList<Contribution>? origins,CardCapture.GeneratedCostBatch? costs)
+            BattleLedger ledger,AbstractModel? source,Player? giver,string play,IReadOnlyList<Contribution>? origins,CardCapture.GeneratedCostBatch? costs)
         {
             var results=await original;
-            Read(results,ledger,source,creator,play,origins,costs);
+            Read(results,ledger,source,giver,play,origins,costs);
             return results;
         }
-        private static void Read(IReadOnlyList<CardPileAddResult> results,BattleLedger ledger,AbstractModel? source,Player creator,string play,IReadOnlyList<Contribution>? origins,CardCapture.GeneratedCostBatch? costs)
+        private static void Read(IReadOnlyList<CardPileAddResult> results,BattleLedger ledger,AbstractModel? source,Player? giver,string play,IReadOnlyList<Contribution>? origins,CardCapture.GeneratedCostBatch? costs)
         {
             if(!ReferenceEquals(ledger,Current) || state==null) return;
-            Observe(()=>
+            foreach(var result in results)
             {
-                foreach(var result in results)
-                    if(result.success && result.cardAdded is {} card)
+                if(!result.success || result.cardAdded is not {} card)continue;
+                Observe(()=>
+                {
+                    if(card.Owner is not {} owner)return;
+                    CardCapture.CommitGeneratedCost(costs,card);
+                    CardCapture.ConfirmGeneratedKeywords(card);
+                    // A monster or an unowned effect can insert a real card without a player giver.
+                    // Power stacks may still identify individual providers independently of creator.
+                    if(origins is not {Count:>0} && (giver==null || ReferenceEquals(giver,owner)))return;
+                    var subject=Register(owner,card);
+                    var face=DeckCapture.SnapshotCard(card);
+                    var pile=result.targetPile.ToString();
+                    string recipient=PlayerId(owner);
+                    if(origins is {Count:>0})
                     {
-                        CardCapture.CommitGeneratedCost(costs,card);
-                        CardCapture.ConfirmGeneratedKeywords(card);
-                        var giver=Owner(source)??creator;
-                        if(origins is not {Count:>0} && ReferenceEquals(giver,card.Owner))continue;
-                        var subject=Register(card.Owner,card);
-                        var face=DeckCapture.SnapshotCard(card);
-                        var pile=result.targetPile.ToString();
-                        string recipient=PlayerId(card.Owner);
-                        if(origins is {Count:>0})
-                        {
-                            foreach(var part in BattleLedger.Allocate(origins,1))
-                                RecordTeam(part.PlayerId,recipient,part.Source,"cardCreated",part.Amount,subject,part.PlayId,
-                                    face:face,pile:pile,triggerPlayId:play);
-                        }
-                        else RecordTeam(PlayerId(giver),recipient,source==null?"UNKNOWN":Register(giver,source),
-                            "cardCreated",1,subject,play,face:face,pile:pile,sourceFace:ExternalSourceFace(source));
+                        foreach(var part in BattleLedger.Allocate(origins,1))
+                            RecordTeam(part.PlayerId,recipient,part.Source,"cardCreated",part.Amount,subject,part.PlayId,
+                                face:face,pile:pile,triggerPlayId:play);
                     }
-            });
+                    else if(giver!=null)RecordTeam(PlayerId(giver),recipient,source==null?"UNKNOWN":Register(giver,source),
+                        "cardCreated",1,subject,play,face:face,pile:pile,sourceFace:ExternalSourceFace(source));
+                });
+            }
         }
     }
 

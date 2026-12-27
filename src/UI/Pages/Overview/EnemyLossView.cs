@@ -117,8 +117,12 @@ internal sealed partial class OverviewPage
 
     private void DrawEnemyLossPlayers(VBoxContainer host,List<PlayerReport> players,Dictionary<string,decimal> amounts,bool wholeFight=true)
     {
-        var points=amounts.Where(p=>p.Value>0).OrderByDescending(p=>p.Value).ThenBy(p=>p.Key,StringComparer.Ordinal)
-            .Select(p=>new ChartPoint(p.Key,players.Find(member=>member.Id==p.Key) is {} member
+        var members=players.ToDictionary(player=>player.Id);
+        var points=amounts.Where(p=>p.Value>0)
+            .GroupBy(p=>members.ContainsKey(p.Key) || p.Key==EnemyHealth.EnemyEffect?p.Key:"")
+            .Select(g=>(Key:g.Key,Value:g.Sum(p=>p.Value)))
+            .OrderByDescending(p=>members.ContainsKey(p.Key)).ThenByDescending(p=>p.Value).ThenBy(p=>p.Key,StringComparer.Ordinal)
+            .Select(p=>new ChartPoint(p.Key,members.GetValueOrDefault(p.Key) is {} member
                 ?MemberName(players,member):ModText.Get(p.Key==EnemyHealth.EnemyEffect?
                     "overview.enemyEffectDamage":"common.unknownSource"),p.Value)).ToList();
         if(points.Count==0){Text(host,ModText.Get("common.noDamageRecorded"),true);return;}
@@ -130,7 +134,7 @@ internal sealed partial class OverviewPage
             decimal total=points.Sum(p=>p.Value.GetValueOrDefault());
             foreach(var point in points)
             {
-                var member=players.Find(p=>p.Id==point.Key);
+                var member=members.GetValueOrDefault(point.Key);
                 var badge=member==null || !wholeFight?null:
                     overlay.Accolades.PlayerBadge(member.Id,overlay.ReportWidth<1180?32:155,'O');
                 var art=member!=null?overlay.CharacterPortrait(member.CharacterId):
@@ -140,7 +144,7 @@ internal sealed partial class OverviewPage
                 decimal amount=point.Value.GetValueOrDefault();
                 ReportMetricBadge.Add(row.Metrics,"EnemyHpLoss",ReportIcons.Health("loss"),$"{N(amount)}  ({N(100*amount/total)}%)",18,
                     ModText.Get("enemy.hpLoss"));
-                ReportMeter.Add(host,"PlayerHpLossBar",amount,total,overlay.ReportPlayerColor(point.Key));
+                if(member!=null)ReportMeter.Add(host,"PlayerHpLossBar",amount,total,overlay.ReportPlayerColor(point.Key));
             }
             return;
         }

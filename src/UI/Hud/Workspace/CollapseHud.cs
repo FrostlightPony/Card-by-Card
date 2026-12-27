@@ -9,6 +9,20 @@ internal sealed partial class HudWorkspace
     private readonly Dictionary<HudWindow,bool> collapsedBodies=[];
     internal bool HudCollapsed(HudWindow id)=>Group(id).Collapsed;
 
+    internal bool BetweenBattles { get; private set; }
+
+    internal bool UpdateCombatCollapse()
+    {
+        bool resting=hudInRun && !hudCombat;
+        if(BetweenBattles==resting)return false;
+        BetweenBattles=resting;
+        foreach(var group in overlay.preferences.Hud.Groups)
+            if(group.FollowCombat==true)group.Collapsed=resting;
+        ModRuntime.SavePreferences(overlay.preferences);
+        InvalidateHud();
+        return true;
+    }
+
     private void ToggleHudCollapse(HudWindow id)
     {
         Group(id).Collapsed=!Group(id).Collapsed;
@@ -39,7 +53,7 @@ internal sealed partial class HudWorkspace
         if(HudCollapsed(overlay.Roster.HandsAttached?HudWindow.Status:HudWindow.Hands))overlay.Roster.handChoicesFrame.Hide();
     }
 
-    private void SizeCollapsedHud(HudWindow id,Vector2 viewport)
+    internal void SizeCollapsedHud(HudWindow id,Vector2 viewport)
     {
         var pane=panes[id];
         foreach(var body in pane.Body)body.Hide();

@@ -7,6 +7,8 @@ public class RunArchiveData
 {
     public string RunKey { get; set; } = "";
     public string NativeResumeKey { get; set; } = "";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? PartyCheckpoint { get; set; }
     public string RunMode { get; set; } = "";
     public int? Ascension { get; set; }
     public string Seed { get; set; } = "";

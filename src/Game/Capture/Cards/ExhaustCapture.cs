@@ -38,20 +38,9 @@ internal static partial class CardCapture
             var from = card.Pile?.Type ?? PileType.None;
             var trigger = causedByEthereal ? null : Trigger();
             var source = causedByEthereal ? card : ImmediateSource(choiceContext, null) ?? trigger;
-            string playId = ActiveExhaustPlay(trigger, card, from);
-            Exhausting.Value = new(Current, card, from, causedByEthereal, source, trigger, playId);
+            Exhausting.Value = new(Current, card, from, causedByEthereal, source, trigger, PlayId(trigger));
         }
         private static void Finalizer(ExhaustOperation? __state) => Exhausting.Value = __state;
-    }
-
-    private static string ActiveExhaustPlay(CardModel? trigger, CardModel exhausted, PileType from)
-    {
-        if (trigger == null) return "";
-        string play=PlayId(trigger);
-        if(play.Length>0)return play;
-        // Native self-exhaust executes after OnPlay returns, before the physical card leaves Play.
-        return from==PileType.Play && ReferenceEquals(exhausted,trigger) && LatestPlay.TryGetValue(trigger,out var settled)
-            ?settled:"";
     }
 
     internal sealed record ShufflePosition(CardModel Original,CardModel Final,AbstractModel Source);
@@ -192,6 +181,10 @@ internal static partial class CardCapture
         var source = op != null ? op.Source : Frame?.Model;
         var sourceOwner = Owner(source);
         var triggerOwner = trigger?.Owner;
+        // Native self-exhaust can run after OnPlay has cleared the trigger.
+        string play=op?.PlayId??PlayId(trigger);
+        if(play.Length==0 && from==PileType.Play && ReferenceEquals(trigger??source,card) &&
+            op?.Ethereal!=true && LatestPlay.TryGetValue(card,out var settled))play=settled;
         var item = new ExhaustReport
         {
             Sequence = Current.Report.Exhausts.Count + 1, PlayerId = PlayerId(card.Owner), CardId = Register(card.Owner, card),
@@ -200,7 +193,7 @@ internal static partial class CardCapture
             FromPile = from.ToString(), Source = sourceOwner == null ? source?.Id.ToString() ?? "UNKNOWN" : Register(sourceOwner, source),
             SourcePlayerId = sourceOwner == null ? "" : PlayerId(sourceOwner), Trigger = trigger?.Id.ToString() ?? "",
             TriggerPlayerId = triggerOwner == null ? "" : PlayerId(triggerOwner),
-            PlayId = op?.PlayId ?? ActiveExhaustPlay(trigger, card, from),
+            PlayId = play,
             Reason = op?.Ethereal == true ? "ethereal" : ReferenceEquals(source, card) ? "self" : source == null ? "unknown" : "effect"
         };
         if (!Current.RecordExhaust(item, true, "Exhaust")) return;

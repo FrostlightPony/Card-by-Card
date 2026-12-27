@@ -20,7 +20,21 @@ internal sealed partial class ContributionPage
 
     private static string FollowIcon(string metric)=>metric switch
     {
+        "upgradeBlock"=>"blockBonus","upgradeAbsorbed"=>"blockBonusAbsorbed",
+        "upgradeEnergy"=>"energySaved","upgradeStars"=>"starsSaved",
         "gain"=>"upgradeGain","held"=>"cardRetained",_=>metric
+    };
+
+    private static bool UpgradeExtra(string key)=>key is "upgradeBlock" or "upgradeAbsorbed" or "upgradeEnergy" or "upgradeStars"
+        or "extraTargets" or "extraTargetDamage";
+
+    private static string UpgradeHint(string key)=>key switch
+    {
+        "upgradeEnergy" or "upgradeStars"=>ModText.Get("follow.upgradeCostHint",key=="upgradeEnergy"?GameLabels.Energy:GameLabels.Stars),
+        "extraTargets"=>ModText.Get("follow.targetHint"),
+        "extraTargetDamage"=>ModText.Get("follow.targetDamageHint"),
+        "upgradeBlock" or "upgradeAbsorbed"=>ModText.Get("follow."+key+"Hint"),
+        _=>""
     };
 
     private static bool UsageMetric(string key)=>key is "used" or "plays" or "held" or "cardReplay"
@@ -33,6 +47,7 @@ internal sealed partial class ContributionPage
     {
         string metric=series.Metric;
         if(IsGrant(series))return ModText.Get("follow.count."+series.Group.Kind);
+        if(UpgradeExtra(metric))return MetricName(FollowIcon(metric));
         return metric switch
         {
             "gain"=>ModText.Get("follow.gain"),
@@ -53,7 +68,7 @@ internal sealed partial class ContributionPage
     {
         string label=FollowLabel(series,battles,source);
         if(series.Metric is "gain" or "held" or "cardReplay" or "energySurcharge" or "starsSurcharge" ||
-            IsGrant(series))return label;
+            IsGrant(series) || UpgradeExtra(series.Metric))return label;
         if(series.Metric=="used")return series.Group.Kind=="upgrade"?ModText.Get("follow.usage"):label;
         return ModText.Get("follow."+series.Group.Kind+"Metric",label);
     }
@@ -76,7 +91,7 @@ internal sealed partial class ContributionPage
                 caption,UtilityMetricIcon(usage?"plays":"damage",battles,source.Owner));
             options.Add(new(m.Key,FollowName(m,battles,source),
                 UtilityMetricIcon(FollowIcon(m.Metric),battles,source.Owner),
-                Group:group,MenuLabel:FollowLabel(m,battles,source)));
+                Group:group,MenuLabel:FollowLabel(m,battles,source),Hint:UpgradeHint(m.Metric)));
         }
         // A lone metric is already a complete choice.
         return options.Select(m=>!multiple && m.Group!=null && options.Count(o=>o.Group?.Key==m.Group.Key)==1
@@ -99,7 +114,7 @@ internal sealed partial class ContributionPage
             "plays"=>PlayCount(amount,true).Item3,
             "held"=>ModText.Get("follow.held",N(amount)),
             "used" or "generated" or "cardUpgraded" or "cardTransformed"=>ModText.Get("follow.cards",N(amount)),
-            _=>UtilityAmount(series.Metric,amount)
+            _=>UtilityAmount(FollowIcon(series.Metric),amount)
         };
         if(header && series.Metric!="held")
         {
@@ -107,28 +122,35 @@ internal sealed partial class ContributionPage
                 valueText=ModText.Get("follow.section.plays",N(amount));
             else valueText=(series.Metric=="plays"?ModText.Get("follow."+series.Group.Kind+"Plays"):label)+" "+valueText;
         }
+        if(UpgradeExtra(series.Metric))label=(header?"":label+"\n")+UpgradeHint(series.Metric);
         return (FollowIcon(series.Metric),label,valueText);
     }
 
+    private static bool SeparateFollowMetric(Series series)=>series.SourceMetric==null || MetricPage(series.SourceMetric)==Page.Utility;
+
+    private static string FollowScope(BattleReport? battle,int? round)=>battle==null?"":GameLabels.Floor(battle.Floor)+
+        (round is int r?"  "+GameLabels.Turn(r):"");
+
     internal void DrawFollowUp(VBoxContainer host,List<BattleReport> battles,ContributionSource row,
-        FollowUpReport report,bool first,bool separateResults=false,bool rawChanges=false,string? grantKey=null)
+        FollowUpReport report,bool first,bool separateResults=false,bool rawChanges=false,string? grantKey=null,
+        SourcePlot? plot=null)
     {
         if(report.Groups.Count==0)return;
         string key="later:"+PlayDetailKey(row,Page.Utility);
         if(grantKey!=null)key+=":"+grantKey;
         string owner=row.Source.Owner;
         string filter=overlay.page==Page.Utility?effectFilter:overlay.page is Page.Block or Page.Damage?overlay.page.ToString():"";
-        var state=TrendState(key+":"+overlay.scope+":"+filter);
+        var state=plot is {Category:null}?plot.State:TrendState(key+":"+overlay.scope+":"+filter);
         // The main damage and Block charts already expose these exact results.
-        var metrics=report.Metrics.Where(m=>!separateResults || m.SourceMetric==null ||
-            MetricPage(m.SourceMetric)==Page.Utility).ToList();
+        var metrics=report.Metrics.Where(m=>!separateResults || SeparateFollowMetric(m)).ToList();
         var current=metrics.Find(m=>m.Key==state.Metric) ??
             metrics.Find(m=>m.SourceMetric==filter && m.Metric is not ("cardReplay" or "cardUpgraded" or "cardTransformed" or "generated")) ??
             metrics.FirstOrDefault();
         if(current!=null)state.Metric=current.Key;
         var group=current?.Group??report.Groups[0];
         var badges=new List<(string,string,string)>();
-        if(group.Kind is "upgrade" or "created" or "transformed" && current?.Metric is not ("cardUpgraded" or "cardTransformed" or "generated"))
+        var plays=group.Kind=="created"?metrics.Find(m=>m.Group==group && m.Metric=="plays"):null;
+        if(group.Kind is "upgrade" or "created" or "transformed" && current?.Metric is not ("cardUpgraded" or "cardTransformed"))
         {
             var usage=group.Complete?ModText.Get("follow.use",N(group.Used),N(group.Count)):ModText.Get("follow.unknown");
             badges.Add(("used",ModText.Get("follow.useHint"),ModText.Get("follow.usedLabel",usage)));
@@ -144,7 +166,9 @@ internal sealed partial class ContributionPage
         if(group.Kind=="replay")
             foreach(var cost in metrics.Where(m=>m.Group==group && m.Metric is "energySurcharge" or "starsSurcharge"))
                 badges.Add((cost.Metric,MetricName(cost.Metric),ModText.Get("follow.section.morePaid",N(cost.Amount))));
-        if(current!=null && current.Metric is not ("used" or "energySurcharge" or "starsSurcharge" or "cardReplay"))
+        if(plays!=null && current?.Metric is "used" or "generated")
+            badges.Add(FollowBadge(plays,plays.Facts,battles,row.Source,true));
+        else if(current!=null && current.Metric is not ("used" or "generated" or "energySurcharge" or "starsSurcharge" or "cardReplay"))
             badges.Add(FollowBadge(current,current.Facts,battles,row.Source,true));
         if(grantKey!=null && group.Kind=="auto" && row.Block.HasTotal)
         {
@@ -157,48 +181,74 @@ internal sealed partial class ContributionPage
         }
         var summary=overlay.CardDetails.CardDetailSummary(0,badges,battles,owner,wrap:true);
         string heading=report.Groups.Count==1?"follow.section."+group.Kind:"follow.title";
-        var toggle=overlay.Section(host,key+":"+first,ModText.Get(heading),body=>
+        string sectionKey=key+":"+first;
+        string detailsKey=key+":details";
+        void Clear(){followFocus=null;overlay.refreshRequested=true;}
+        var focus=followFocus;
+        if(current!=null && focus is {} f && (f.Source!=key || f.Metric!=current.Key || f.Axis!=state.Dimension ||
+            !current.Facts.Any(x=>x.Target.Battle.Id==f.Battle && (f.Round==null || x.Round==f.Round))))
+            followFocus=focus=null;
+        var selected=focus is {} point?battles.Find(b=>b.Id==point.Battle):null;
+        string? highlight=selected==null?null:selected.Id+(focus?.Round is int n?":"+n:"");
+        void Plot(VBoxContainer body)
+        {
+            if(current==null || plot?.Category!=null)return;
+            void Pick(BattleReport battle,int? round)
+            {
+                if(selected==battle && focus?.Round==round){Clear();return;}
+                sourceFolds[sectionKey]=true;
+                followFocus=(key,current.Key,state.Dimension,battle.Id,round);
+                sourceFolds[detailsKey]=true;
+                overlay.refreshRequested=true;
+            }
+            var options=plot?.Options??FollowChoices(metrics,battles,row.Source);
+            DrawSourceTrend(body,battles,row,follow:new(report,state,options,highlight,Clear,Pick),plot:plot);
+            if(plot==null || group.Kind is not ("created" or "transformed" or "upgrade") ||
+                !group.Complete || focus?.Round!=null || !(IsGrant(current) || current.Metric is "used" or "plays"))return;
+            var fight=selected??battles.Find(b=>b.Id==state.Dimension);
+            var cards=group.Cards.Where(c=>fight==null || c.Battle==fight).ToList();
+            decimal total=cards.Sum(c=>c.Count);
+            if(total<=0)return;
+            decimal used=cards.SelectMany(c=>c.Facts).Where(f=>f.Metric=="used").Sum(f=>f.Value);
+            decimal percent=100*used/total;
+            string grant=group.Kind switch {"created"=>"generated","transformed"=>"cardTransformed",_=>"cardUpgraded"};
+            ReportColumns.Heading(plot.Host,ModText.Get("follow.section."+group.Kind),TrendScope(battles,fight,null));
+            DrawRatio(plot.Host,new(UtilityMetricIcon("used",battles,owner),N(used),ModText.Get("follow.count.used"),
+                    Hint:ModText.Get("follow.useHint")),
+                new(UtilityMetricIcon(grant,battles,owner),N(total),ModText.Get("follow.count."+group.Kind)),
+                new(null,N(percent)+"%",ModText.Get("follow.usageRate")),percent);
+        }
+        var toggle=SourceSection(host,sectionKey,ModText.Get(heading),first,summary,plot,Plot,body=>
         {
             if(current==null)
             {
                 Text(body,ModText.Get("follow.unknown"),true);
                 return;
             }
-            var options=FollowChoices(metrics,battles,row.Source);
-            string detailsKey=key+":details";
-            void Clear(){followFocus=null;overlay.refreshRequested=true;}
-            var focus=followFocus;
-            if(focus is {} f && (f.Source!=key || f.Metric!=current.Key || f.Axis!=state.Dimension ||
-                !current.Facts.Any(x=>x.Target.Battle.Id==f.Battle && (f.Round==null || x.Round==f.Round))))
-                followFocus=focus=null;
-            var selected=focus is {} point?battles.Find(b=>b.Id==point.Battle):null;
-            string? highlight=selected==null?null:selected.Id+(focus?.Round is int n?":"+n:"");
-            void Pick(BattleReport battle,int? round)
-            {
-                if(selected==battle && focus?.Round==round){Clear();return;}
-                followFocus=(key,current.Key,state.Dimension,battle.Id,round);
-                sourceFolds[detailsKey]=true;
-                overlay.refreshRequested=true;
-            }
-            DrawSourceTrend(body,battles,row,follow:new(report,state,options,highlight,Clear,Pick));
             if(selected!=null)body.AddChild(ActionButton(ModText.Get("chart.clearSelection"),Clear));
-            var facts=current.Select(selected,focus?.Round).ToList();
-            var sub=selected==null?null:overlay.CardDetails.CardDetailSummary(0,[FollowBadge(current,facts,battles,row.Source)],battles,owner);
-            string title=selected==null?ModText.Get(group.Kind=="created"?"follow.section.createdDetails":"follow.details"):GameLabels.Floor(selected.Floor)+
-                (focus?.Round is int r?"  "+GameLabels.Turn(r):"");
-            overlay.Section(body,detailsKey,title,inner=>
+            bool created=group.Kind=="created" && selected==null;
+            var detail=created && current.Metric=="generated"?plays:current;
+            if(detail!=null)
             {
-                DrawFollowDetails(inner,key,current,facts,battles,row,selected,focus?.Round);
-                if(rawChanges && selected==null)
-                {
-                    var changes=row.Effects.Where(e=>e.Change!=null && GeneratedOutcomes.OriginalMetric(e.Metric)==null).ToList();
-                    if(changes.Count>0)overlay.Section(inner,key+":changes",ModText.Get("follow.section.raw"),list=>
-                        DrawPlayDetails(list,utilityDetailSelection,details=>DrawUtilityDetails(details,battles,row.Source,changes,
-                            OrbProjection.Totals(changes),false,null,row.Card?.Row)),false,sourceFolds);
-                }
-            },
-                false,sourceFolds,sub).Name="FollowUpDetails";
-        },first,sourceFolds,summary);
+                var facts=selected==null?detail.Facts:detail.Select(selected,focus?.Round).ToList();
+                var sub=selected==null?null:overlay.CardDetails.CardDetailSummary(0,[FollowBadge(detail,facts,battles,row.Source)],battles,owner);
+                string title=selected!=null?FollowScope(selected,focus?.Round):!created?ModText.Get("follow.details"):
+                    UsageMetric(detail.Metric)?ModText.Get("follow.menu.usage"):FollowName(detail,battles,row.Source);
+                overlay.Section(body,created?key+":usage":detailsKey,title,inner=>
+                    DrawFollowDetails(inner,key,detail,facts,battles,row,selected,focus?.Round),
+                    false,sourceFolds,sub,local:true).Name=detail==current?"FollowUpDetails":"CreatedUsage";
+            }
+            if(created)
+                GeneratedDetails(body,row.Effects,row.Source,(key+":generated",group.Count)).Name=
+                    current.Metric=="generated"?"FollowUpDetails":"AllGeneratedCards";
+            if(rawChanges && selected==null)
+            {
+                var changes=row.Effects.Where(e=>e.Change!=null && GeneratedOutcomes.OriginalMetric(e.Metric)==null).ToList();
+                if(changes.Count>0)overlay.Section(body,key+":changes",ModText.Get("follow.section.raw"),list=>
+                    DrawPlayDetails(list,utilityDetailSelection,details=>DrawUtilityDetails(details,battles,row.Source,changes,
+                        OrbProjection.Totals(changes),false,null,row.Card?.Row)),false,sourceFolds);
+            }
+        });
         toggle.Name="FollowUpContribution";
     }
 
@@ -208,20 +258,10 @@ internal sealed partial class ContributionPage
         string owner=source.Source.Owner;
         var group=series.Group;
         if(!group.Complete)Text(host,ModText.Get("follow.partial"),true);
-        void CreatedCards(VBoxContainer body)
-        {
-            var creations=source.Effects.Where(e=>e.Metric=="generated" || GeneratedOutcomes.IsCreatedOutcome(e.Metric)).ToList();
-            GeneratedDetails(body,creations,source.Source,cardsOnly:true);
-        }
-        if(selected==null && group.Kind=="created" && series.Metric=="generated")
-        {
-            CreatedCards(host);
-            return;
-        }
         var cards=facts.GroupBy(f=>(f.Target.Recipient,f.Target.Face.CardId,f.Target.Face.UpgradeLevel,
                 Name:f.Target.Face.ExternalModel?f.Target.Face.Name:""))
-            .OrderByDescending(g=>g.Sum(f=>f.Value));
-        foreach(var card in cards)
+            .OrderByDescending(g=>g.Sum(f=>f.Value)).ToList();
+        ReportPages.Rows(host,cards,(list,card)=>
         {
             var first=card.First().Target;
             var face=first.Face;
@@ -247,16 +287,20 @@ internal sealed partial class ContributionPage
                 right.AddChild(badge);
                 right.MoveChild(badge,0);
             }
-            var fold=overlay.Section(host,cardKey,label,details=>
+            var fold=overlay.Section(list,cardKey,label,details=>
             {
                 void DrawTurns(IEnumerable<Fact> entries)
                 {
-                    foreach(var fight in entries.GroupBy(f=>f.Target.Battle))
-                    foreach(var turn in fight.GroupBy(f=>f.Round).OrderBy(g=>g.Key))
+                    var turns=entries.GroupBy(f=>f.Target.Battle)
+                        .SelectMany(fight=>fight.GroupBy(f=>f.Round).OrderBy(g=>g.Key)).ToList();
+                    ReportPages.Rows(details,turns,(rows,turn)=>
                     {
-                        string time=GameLabels.Floor(fight.Key.Floor)+"  "+(turn.Key is >0?GameLabels.Turn(turn.Key.Value):ModText.Get("follow.unknown"));
-                        DrawSettlementRow(details,time,[FollowBadge(series,turn.ToList(),battles,source.Source)],fight.Key,owner);
-                    }
+                        var battle=turn.First().Target.Battle;
+                        string time=GameLabels.Floor(battle.Floor)+"  "+(turn.Key is >0?GameLabels.Turn(turn.Key.Value):ModText.Get("follow.unknown"));
+                        if(round is int applied && turn.Key is int paid && applied!=paid)
+                            time=ModText.Get("chart.doomTrace",applied,paid);
+                        DrawSettlementRow(rows,time,[FollowBadge(series,turn.ToList(),battles,source.Source)],battle,owner);
+                    });
                 }
                 // One summary per card and level. Preserve the distinct faces under it.
                 var versions=card.GroupBy(f=>CardIdentity.Face(f.Target.Face)).ToList();
@@ -277,19 +321,19 @@ internal sealed partial class ContributionPage
                     var outcomes=targets.SelectMany(t=>t.Facts).Where(f=>round==null || f.Round==round).ToList();
                     var totals=outcomes.Where(f=>f.Metric is not ("plays" or "hits" or "used" or "gain" or "cardUpgraded" or
                             "cardTransformed" or "held") && !(f.Metric=="generated" && group.Kind=="created"))
-                        .GroupBy(f=>f.Metric).Select(g=>(g.Key,UtilityMetricName(g.Key,battles,source.Source),
-                            UtilityAmount(g.Key,g.Sum(f=>f.Value)))).ToList();
+                        .GroupBy(f=>f.Metric).Select(g=>(g.Key,UpgradeExtra(g.Key)?MetricName(FollowIcon(g.Key)):
+                            UtilityMetricName(g.Key,battles,source.Source),UtilityAmount(FollowIcon(g.Key),g.Sum(f=>f.Value)))).ToList();
                     if(totals.Count>0)
                     {
                         Text(details,ModText.Get("follow.playEffects"),true);
                         DrawSettledMetrics(details,totals,battles,owner);
                     }
                 }
-            },false,sourceFolds,right,RecordedCardArt(face,face.CardId));
+            },false,sourceFolds,right,RecordedCardArt(face,face.CardId),local:true);
             fold.SetMeta("card_id",face.CardId);
             ReportInspection.BindSourceInspection(fold,face.CardId,face,versions:targets.Select(t=>t.Face));
             fold.AddThemeFontSizeOverride("font_size",19);
-        }
+        });
         if(selected!=null || series.SourceMetric is {} metricKey && MetricPage(metricKey)!=Page.Utility)return;
         if(group.Kind=="upgrade" && series.Metric!="cardUpgraded")
         {
@@ -301,22 +345,20 @@ internal sealed partial class ContributionPage
                     foreach(var (metric,value) in basis)
                         CardDetails.AddMetricBadges(new ReportDetailRow(body,MetricName(metric),null).Metrics,
                             [(metric,ModText.Get("upgrade.baseHint"),"+"+N(value))],battles,owner);
-                foreach(var cards in group.Cards.GroupBy(c=>(c.Recipient,Face:CardIdentity.Face(c.Face))))
+                var faces=group.Cards.GroupBy(c=>(c.Recipient,Face:CardIdentity.Face(c.Face))).ToList();
+                ReportPages.Rows(body,faces,(list,copies)=>
                 {
-                    var t=cards.First();
+                    var t=copies.First();
                     string name=UtilityCardName(t.Face,t.Face.CardId,t.Face.UpgradeLevel);
                     if(t.Recipient!=owner)name+="  → "+RoomPage.RoomPlayerName(t.Battle.Players,t.Recipient);
-                    bool known=cards.All(c=>c.Complete);
-                    int used=cards.Count(c=>c.Facts.Any(f=>f.Metric=="plays"));
-                    string usage=known?ModText.Get("follow.use",used,cards.Count()):ModText.Get("follow.unknown");
-                    var detail=new ReportDetailRow(body,name,RecordedCardArt(t.Face,t.Face.CardId));
+                    bool known=copies.All(c=>c.Complete);
+                    int used=copies.Count(c=>c.Facts.Any(f=>f.Metric=="plays"));
+                    string usage=known?ModText.Get("follow.use",used,copies.Count()):ModText.Get("follow.unknown");
+                    var detail=new ReportDetailRow(list,name,RecordedCardArt(t.Face,t.Face.CardId));
                     CardDetails.AddMetricBadges(detail.Metrics,[("cardUpgraded",ModText.Get("follow.useHint"),usage),
-                        PlayCount(cards.SelectMany(c=>c.Facts).Count(f=>f.Metric=="plays"),known)],battles,owner);
-                }
+                        PlayCount(copies.SelectMany(c=>c.Facts).Count(f=>f.Metric=="plays"),known)],battles,owner);
+                });
             },false,sourceFolds,summary);
         }
-        if(group.Kind=="created")
-            overlay.Section(host,key+":generated",ModText.Get("follow.section.allCreated"),CreatedCards,
-                false,sourceFolds,overlay.CardDetails.CardDetailSummary(group.Count));
     }
 }

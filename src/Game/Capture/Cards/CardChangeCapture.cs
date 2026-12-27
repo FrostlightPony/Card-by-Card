@@ -15,9 +15,10 @@ namespace CombatStatistics.Game;
 internal static partial class CardCapture
 {
     // A canonical card, deck snapshot or newly constructed preview can run the same setters.
-    // Only count changes to an actual combat pile made by an identified gameplay source.
-    private static bool CanRecordCardChange(CardModel card) =>
-        Frame!=null && !card.IsCanonical && card.Pile?.Type is
+    // Only a card in a live combat pile can be the target of a recorded change.
+    private static bool CanRecordCardChange(CardModel card) => Frame!=null && LiveCard(card);
+    private static bool LiveCard(CardModel card) =>
+        state!=null && !card.IsCanonical && card.Pile?.Type is
             (PileType.Hand or PileType.Draw or PileType.Discard or PileType.Play or PileType.Exhaust) &&
         ReferenceEquals(card.Owner?.Creature.CombatState,state);
 
@@ -25,22 +26,25 @@ internal static partial class CardCapture
         DeckCardSnapshot? beforeCard=null,string subject="",CardModel? original=null,AbstractModel? source=null)
     {
         source??=Frame?.Model;
-        if(before==after || Current==null || state==null || source==null ||
-            Owner(source) is not {} owner || !ReferenceEquals(owner.Creature.CombatState,state))return null;
-        var play=ExecutingPlay.Value;
+        if(before==after || Current==null || state==null)return null;
+        bool stat=CardChangeReport.IsBaseValue(metric);
+        var owner=stat && EnemySource(source)?null:Owner(source);
+        if(owner==null && !stat || owner!=null && !ReferenceEquals(owner.Creature.CombatState,state))return null;
+        var play=owner==null?null:ExecutingPlay.Value;
         string playId=play!=null && PlayInstances.TryGetValue(play,out var id)?id:"";
         var initial=original??target;
         bool generated=DeckCapture.IsGenerated(initial) || DeckCapture.IsGenerated(target);
         var deck=generated?null:initial.DeckVersion;
         var change=new CardChangeReport {
-            PlayerId=PlayerId(owner), Source=Register(owner,source),
+            PlayerId=owner==null?"":PlayerId(owner), Source=source==null?"UNKNOWN":Register(owner,source),
             SourceCard=source is CardModel card?DeckCapture.SnapshotCard(card):null,
             Trigger=playId.Length>0?play!.Card.Id.ToString():"",
             TriggerPlayerId=playId.Length>0?PlayerId(play!.Card.Owner):"", PlayId=playId,Round=state.RoundNumber,
             RecipientId=PlayerId(target.Owner),Card=DeckCapture.SnapshotCard(target),BeforeCard=beforeCard,Subject=subject,
             DeckInstanceId=deck!=null?Instance(deck):"",
             Origin=generated?"generated":deck!=null?"deck":"",
-            Metric=metric,Before=before,After=after };
+            Metric=metric,Before=before,After=after,
+            PlaysAtUpgrade=metric=="cardUpgraded"?Current.Report.Plays.Count:null };
         Current.Report.CardChanges.Add(change);
         ModRuntime.Touch();
         return change;

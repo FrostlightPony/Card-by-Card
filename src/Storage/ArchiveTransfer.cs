@@ -76,7 +76,7 @@ internal static class ArchiveTransfer
                     written++;
                 }
             }
-            if (written>0) File.Move(temp,path,true);
+            if (written>0) CommitMove(()=>File.Move(temp,path,true));
             return new(written,skipped,failed);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -133,7 +133,7 @@ internal static class ArchiveTransfer
         {
             Write(report,run,overwrite:false);
             File.SetLastWriteTimeUtc(report,updated);
-            try { Directory.Move(staging,dir); }
+            try { CommitMove(()=>Directory.Move(staging,dir)); }
             catch (IOException) when (Directory.Exists(dir) || File.Exists(dir)) { return false; }
             return true;
         }

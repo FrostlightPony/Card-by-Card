@@ -171,6 +171,8 @@ internal static class DeckCapture
             FloorAddedToDeck = card.FloorAddedToDeck,
             NameLanguage = LocManager.Instance?.Language ?? "", ExternalModel = card.GetType().Assembly != typeof(CardModel).Assembly,
             Type = card.Type.ToString(), UpgradeLevel = card.CurrentUpgradeLevel };
+        // Visual stage only. This is not a smith or a normal upgrade.
+        face.DisplayLevel=DisplayLevel(card);
         try { face.Name = card.Title; }
         catch (Exception ex) { GD.PushWarning($"[CombatStatistics] Card title {face.CardId}: {ex.Message}"); }
         if (face.ExternalModel)
@@ -201,11 +203,16 @@ internal static class DeckCapture
                 native.FloorAddedToDeck = null;
                 face.VariantKey = JsonSerializer.Serialize(native, JsonSerializationUtility.Options);
             }
+            if(face.DisplayLevel>0 && captureArt)face.PortraitPath=card.Portrait?.ResourcePath??"";
             if(face.ExternalModel)face.DefinitionId=CardDefinitionFingerprint.Read(card,face.VariantKey);
         }
         catch (Exception ex) { GD.PushWarning($"[CombatStatistics] Card snapshot {face.CardId}: {ex.Message}"); }
         return face;
     }
+
+    private static readonly PropertyInfo? WitherLevel=AccessTools.Property(typeof(MegaCrit.Sts2.Core.Models.Cards.Wither),"FakeUpgradeLevel");
+    internal static int DisplayLevel(CardModel card)=>card is MegaCrit.Sts2.Core.Models.Cards.Wither &&
+        WitherLevel?.GetValue(card) is int level?level:0;
 
     private static void CaptureCardArt(CardModel card,DeckCardSnapshot face)
     {

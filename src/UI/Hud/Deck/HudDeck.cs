@@ -23,7 +23,7 @@ internal sealed class HudDeck(CombatReportOverlay overlay)
     internal readonly HudFrame deckWindow=new() {Name="LiveDeckWindow",Visible=false,MouseFilter=Control.MouseFilterEnum.Pass};
     internal readonly HBoxContainer deckHeading=new() {Name="LiveDeckHeader",MouseFilter=Control.MouseFilterEnum.Stop,
         MouseDefaultCursorShape=Control.CursorShape.Move};
-    internal readonly Label deckWindowTitle=new() {Name="LiveDeckTitle",
+    private readonly Label deckWindowTitle=new() {Name="LiveDeckTitle",
         MouseFilter=Control.MouseFilterEnum.Ignore};
     private readonly OptionButton deckPlayerPicker=ReportSortPicker.Create("DeckPlayerPicker",hud:true);
     private readonly TextureRect deckOwnerPortrait=new() {Name="DeckWindowPortrait",CustomMinimumSize=new Vector2(31,23),
@@ -74,7 +74,6 @@ internal sealed class HudDeck(CombatReportOverlay overlay)
             deckPlayerPicker.Icon=null;
             deckOwnerPortrait.Texture=selectedDeckPlayer?.Character.IconTexture;
             deckLayoutDirty=true;
-            overlay.Hud.InvalidateRestHeader();
         };
         deckHeading.AddChild(deckWindowTitle);
         deckDisplay=new DeckDisplayTools(deckHeading,overlay.DeckLinks.SetDeckDisplay);
@@ -136,26 +135,26 @@ internal sealed class HudDeck(CombatReportOverlay overlay)
         var visible=overlay.preferences.Hud.Panes[HudWindow.Deck].Slice(ordered).ToList();
         int count=visible.Count;
         int rowsPerColumn=Math.Clamp((int)(viewport.Y*.22f/27),5,9);
-        int maxColumns=Math.Max(1,(int)(viewport.X*.40f/146));
+        var group=overlay.Hud.Group(HudWindow.Deck);
+        float frame=deckWindow.GetThemeStylebox("panel").GetMinimumSize().X;
+        float width=group.Width is {} fixedWidth?Math.Min(fixedWidth,(viewport.X-8)/group.Zoom):viewport.X*.40f;
+        float scroll=group.Height!=null?deckScroll.GetVScrollBar().GetCombinedMinimumSize().X:0;
+        int budget=Mathf.FloorToInt(Math.Max(deckHeading.GetCombinedMinimumSize().X,width-frame)-scroll);
+        int maxColumns=Math.Max(1,(budget+8)/(124+8));
         bool compact=overlay.preferences.CompactDeck;
         bool dense=compact || count>18*maxColumns;
-        int gap=dense?6:12;
-        float cellMin=compact?91:dense?108:124;
-        float gridWidth=Math.Max(cellMin,viewport.X*.40f-22);
-        if(dense)maxColumns=Math.Max(1,(int)((gridWidth+gap)/(cellMin+gap)));
+        int cellMin=compact?91:dense?108:124;
+        if(dense)maxColumns=Math.Max(1,(budget+6)/(cellMin+6));
         if(compact)rowsPerColumn=12;
         int columns=Math.Clamp((count+rowsPerColumn-1)/rowsPerColumn,1,maxColumns);
         int rows=(count+columns-1)/columns;
         int size=compact || rows>20?16:rows>11?18:20;
-        int artHeight=size+3;
-        var font=deckWindowTitle.GetThemeFont("font");
-        float longest=visible.Select(e=>font.GetStringSize(e.Name,fontSize:size).X+HudCardRow.CopiesWidth(font,e.Count,size)).DefaultIfEmpty().Max();
-        float maxCell=(gridWidth-gap*(columns-1))/columns;
-        float cellWidth=Math.Clamp(longest+artHeight*1.4f+5,cellMin,Math.Max(cellMin,Math.Min(compact?152:250,maxCell)));
-        deckWindowCards.Columns=columns;
+        var cards=visible.Select(e=>HudCardRow.Add(deckWindowCards,e,0,size,PileType.Deck)).ToArray();
+        var (widths,gap)=DeckColumns.Fit(cards.Select(c=>c.ListWidth).ToArray(),budget,columns,cellMin,compact);
+        deckWindowCards.Columns=widths.Length;
         deckWindowCards.AddThemeConstantOverride("h_separation",gap);
         deckWindowCards.AddThemeConstantOverride("v_separation",compact?0:2);
-        foreach(var entry in visible)HudCardRow.Add(deckWindowCards,entry,cellWidth,size,PileType.Deck);
+        for(int i=0;i<cards.Length;i++)cards[i].FitList(widths[i%widths.Length]);
         deckWindow.ResetSize();
         deckLayoutDirty=false;
     }
@@ -197,7 +196,7 @@ internal sealed class HudDeck(CombatReportOverlay overlay)
         deckPlacement.Place(viewport,deckDock,overlay.preferences.DeckWindowLeft,overlay.preferences.DeckWindowTop);
     }
 
-    internal Player? DeckPlayer()
+    private Player? DeckPlayer()
     {
         var players=RunManager.Instance.DebugOnlyGetState()?.Players;
         if(selectedDeckPlayer!=null && players?.Contains(selectedDeckPlayer)!=true)selectedDeckPlayer=null;
@@ -208,13 +207,7 @@ internal sealed class HudDeck(CombatReportOverlay overlay)
     {
         var players=RunManager.Instance.DebugOnlyGetState()?.Players;
         if(players==null || deckPlayerPicker.GetPopup().Visible)return;
-        var roster=ModRuntime.Current?.Players;
-        var names=players.Select(p=>
-        {
-            var record=roster?.Find(r=>r.Id==GameCapture.PlayerId(p));
-            return record!=null?MemberName(roster!,record):p.Creature.Name;
-        }).ToArray();
-        var captions=names.Select((name,i)=>names.Count(n=>n==name)>1?"#"+(i+1)+" "+name:name).ToArray();
+        var captions=HudRoster.PlayerNames(players);
         string signature=string.Join("|",players.Select((p,i)=>GameCapture.PlayerId(p)+":"+p.Character.Id+":"+captions[i]));
         int selected=players.ToList().IndexOf(owner);
         if(signature==deckPlayersSignature && selected==deckPlayerPicker.Selected &&

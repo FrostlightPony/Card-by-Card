@@ -36,6 +36,7 @@ public sealed partial class CombatReportOverlay
         headerPlayers.AddChild(avatars);
         avatars.AddThemeConstantOverride("separation",7);
         headerPlayers.AddChild(playerPicker);
+        ReportHints.WhenClipped(playerPicker);
         playerPicker.AddThemeConstantOverride("icon_max_width",32);
         playerPicker.ItemSelected+=index=>
         {
@@ -95,7 +96,7 @@ public sealed partial class CombatReportOverlay
         {
             playerPicker.Select(selected);
             if(members[selected].Title is {} title)Accolades.AwardHint(playerPicker,title,Route.AggregateRange,members[selected].Name);
-            else ReportHints.Set(playerPicker,members[selected].Name);
+            else ReportHints.Set(playerPicker,"");
         }
         headerPlayers.Visible=members.Count>1;
         FitPlayerHeader();
@@ -167,7 +168,7 @@ public sealed partial class CombatReportOverlay
         {
             var member=headerMembers[i];
             if(!iconsFit && member.Title is {} title)Accolades.AwardHint(playerButtons[i],title,member.Aggregate,member.Name);
-            else ReportHints.Set(playerButtons[i],member.Name);
+            else ReportHints.Set(playerButtons[i],"");
         }
         playerPicker.Visible=!avatars.Visible;
         if(playerPicker.Visible)playerPicker.CustomMinimumSize=new Vector2(Math.Clamp(available-4,64,245),44);

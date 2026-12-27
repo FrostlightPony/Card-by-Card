@@ -22,6 +22,35 @@ public static class RelicProjection
     public static string? Id(BattleReport battle,string player,string source)
         => SourceIdentity.Relic(battle,player,source);
 
+    internal static string? RangeId(IReadOnlyList<BattleReport> battles,string owner,string source)
+    {
+        if(source.StartsWith("RELIC.",StringComparison.Ordinal) || source.StartsWith("RELIC:",StringComparison.Ordinal))
+            return SourceIdentity.CanonicalRelic(source);
+        var ids=battles.Select(b=>Id(b,owner,source)).OfType<string>().Distinct().Take(2).ToList();
+        return ids.Count==1?ids[0]:null;
+    }
+
+    internal static RelicReport? Held(BattleReport battle,string owner,string relic) =>
+        battle.Players.Find(p=>p.Id==owner)?.Relics.Find(r=>SourceIdentity.CanonicalRelic(r.ModelId)==relic);
+
+    // Older battles have an inventory but no in-combat intervals. Include the
+    // whole recorded fight only when that owner actually had this relic.
+    internal static int? HeldTurns(IReadOnlyList<BattleReport> battles,string owner,string relic)
+    {
+        int count=0;
+        foreach(var battle in battles)
+        {
+            if(Held(battle,owner,relic) is not {} item)
+            {
+                if(battle.Entries.Any(e=>e.PlayerId==owner && (e.RelicId==relic || e.Source==relic)))return null;
+                continue;
+            }
+            if(TurnRates.Team([battle]) is not int turns)return null;
+            count+=item.HeldTurns==null?turns:TurnSpan.Count(item.HeldTurns);
+        }
+        return count;
+    }
+
     public static IEnumerable<StatEntry> RoomEntries(RouteRoomReport room,string player)
     {
         foreach(var e in RoomContributions.Offers(room,player).Where(e=>!RoomContributions.IsCard(e.Source)))yield return e;

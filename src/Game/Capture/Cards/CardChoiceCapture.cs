@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using CombatStatistics.Core;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
@@ -18,6 +20,21 @@ internal static partial class CardCapture
 {
     private sealed record OfferedCards(BattleLedger? Battle,AbstractRoom? Room,AbstractModel Source,
         CardChoiceReport Report,CardModel[] Models);
+
+    // Keep unresolved offers out of the route, including checkpoints and history.
+    private static readonly ConditionalWeakTable<AbstractRoom,List<CardChoiceReport>> OpenOffers=new();
+
+    internal static IReadOnlyList<RouteNodeReport> LiveReportRoute()
+    {
+        // WithBattles creates fresh room views but shares their saved lists. Replace
+        // only the live view's list so checkpoints and history never see the offer.
+        var route=ModRuntime.Route;
+        if(RunIdentity.selectedRun?.CurrentRoom is {} current &&
+            OpenOffers.TryGetValue(current,out var pending) && pending.Count>0 &&
+            route.LastOrDefault(n=>!n.IsFallback)?.Rooms.LastOrDefault(r=>!r.IsFallback) is {} room)
+            room.CardChoices=[..room.CardChoices,..pending];
+        return route;
+    }
 
     private static OfferedCards? OfferCards(Player recipient,IEnumerable<CardModel> cards,List<int>? bundles=null)
     {
@@ -92,9 +109,30 @@ internal static partial class CardCapture
 
         private static async Task<IEnumerable<CardModel>> SaveMany(Task<IEnumerable<CardModel>> native,OfferedCards offered)
         {
-            var selected=await native;
-            Observe(()=>SaveSelected(offered,selected));
-            return selected;
+            List<CardChoiceReport>? pending=null;
+            if(!native.IsCompleted && offered is {Battle:null,Room:{} room,Source:RelicModel})
+                Observe(()=>
+                {
+                    if(LocalContext.NetId is not {} local || Owner(offered.Source) is not {} owner ||
+                        owner.NetId==local || !ReferenceEquals(owner.RunState,RunIdentity.selectedRun))return;
+                    pending=OpenOffers.GetOrCreateValue(room);
+                    pending.Add(offered.Report);
+                    ModRuntime.Touch();
+                });
+            try
+            {
+                var selected=await native;
+                Observe(()=>SaveSelected(offered,selected));
+                return selected;
+            }
+            finally
+            {
+                if(pending!=null)Observe(()=>
+                {
+                    pending.Remove(offered.Report);
+                    ModRuntime.Touch();
+                });
+            }
         }
     }
 

@@ -256,6 +256,7 @@ internal sealed partial class RelicPage(CombatReportOverlay overlay)
                     var follow=FollowUpReport.Read(scopeBattles,source,null,linked,0);
                     overlay.Contribution.DrawFollowUp(host,scopeBattles,row,follow,false,grantKey:grant.Card.RunInstanceId);
                 });
+                overlay.Contribution.DrawDeckUpgrades(body,visit.Node.Floor,visit.Room,changes);
                 if(rewards.Count>0)OverviewPage.DrawRouteRewards(body,rewards,Math.Max(75,overlay.ReportWidth-136));
                 if(purchases is {Count:>0})
                 {

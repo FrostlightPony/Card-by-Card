@@ -22,7 +22,7 @@ internal static class EnemyVitalsText
             count++;
             if(other.Id==enemy.Id)index=count;
         }
-        return count>1 && index>0 ? name+" #"+index : name;
+        return count>1 && index>0 ? name+" "+index : name;
     }
 
     internal static string Health(EnemyReport enemy) =>

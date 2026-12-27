@@ -11,10 +11,12 @@ internal sealed class ReportSelectionRow
     internal Button Action { get; }
     internal HBoxContainer Content { get; } = new() { MouseFilter=Control.MouseFilterEnum.Ignore };
     private StyleBoxFlat? face,hover;
+    private readonly bool flat;
 
     internal ReportSelectionRow(string accessibleName,bool showMark,bool selected,System.Action? activate,
-        string markName="ReportSelectionMark",Action<Button>? style=null,int? horizontalPadding=null)
+        string markName="ReportSelectionMark",Action<Button>? style=null,int? horizontalPadding=null,bool flat=false)
     {
+        this.flat=flat;
         Root.AddThemeStyleboxOverride("panel",new StyleBoxEmpty());
         Action=CombatReportOverlay.ActionButton("",activate);
         Action.AccessibilityName=accessibleName;
@@ -29,8 +31,9 @@ internal sealed class ReportSelectionRow
         var padding=new MarginContainer { MouseFilter=Control.MouseFilterEnum.Ignore };
         padding.AddThemeConstantOverride("margin_left",horizontalPadding??(style==null?16:12));
         padding.AddThemeConstantOverride("margin_right",horizontalPadding??(style==null?16:12));
-        padding.AddThemeConstantOverride("margin_top",style==null?10:0);
-        padding.AddThemeConstantOverride("margin_bottom",style==null?10:0);
+        int inset=style!=null?0:flat?6:10;
+        padding.AddThemeConstantOverride("margin_top",inset);
+        padding.AddThemeConstantOverride("margin_bottom",inset);
         Root.AddChild(padding);
         Content.AddThemeConstantOverride("separation",12);
         padding.AddChild(Content);
@@ -70,12 +73,31 @@ internal sealed class ReportSelectionRow
         face.BorderColor=color(selected?"GoldLine":"Rule");
         hover!.BgColor=color(selected?"Selected":"Hover");
         hover.BorderColor=color("GoldLine");
+        if(flat)
+        {
+            if(!selected)face.BgColor=Colors.Transparent;
+            face.SetBorderWidthAll(0);
+            hover.SetBorderWidthAll(0);
+            face.BorderWidthLeft=hover.BorderWidthLeft=selected?4:0;
+            face.BorderColor=hover.BorderColor=color("Accent");
+        }
     }
 
     internal void SetSelected(bool selected)
     {
         Action.ToggleMode=true;
         Action.SetPressedNoSignal(selected);
+    }
+
+    internal Label? MetricValue {get;private set;}
+
+    internal Label AddMetric(string title,Texture2D? icon,string amount,string nodeName,int size=21)
+    {
+        var value=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+        var number=MetricValue=ReportMetricBadge.Add(value,nodeName,null,amount,size);
+        number.AddThemeColorOverride("font_color",ReportPalette.Accent);
+        number.ThemeTypeVariation=ReportMetricBadge.PrimaryValue;
+        return AddTitle(title,icon,belowTitle:value);
     }
 
     internal Label AddTitle(string title,Texture2D? icon=null,string? subtitle=null,Vector2? iconSize=null,Control? badge=null,Control? belowTitle=null)

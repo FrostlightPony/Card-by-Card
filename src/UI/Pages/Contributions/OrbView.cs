@@ -17,7 +17,7 @@ internal sealed partial class ContributionPage
     private static string OrbSlot(int? slot)=>slot is {} position?ModText.Get("orbs.slotFormat", position):"";
 
     private static string OrbTitle(BattleReport battle,OrbInstanceReport orb)=>
-        Display([battle],orb.PlayerId,orb.ModelId)+" #"+orb.Id;
+        Display([battle],orb.PlayerId,orb.ModelId)+" "+orb.Id;
 
     private static string OrbSourceName(BattleReport battle,OrbCause? cause)=>cause==null?ModText.Get("common.unknownSource"):
         cause.Card is {} face?UtilityCardName(face,face.CardId,face.UpgradeLevel):Display([battle],cause.PlayerId,cause.Source);
@@ -62,7 +62,7 @@ internal sealed partial class ContributionPage
     };
 
     private static string ActivationTitle(OrbActivationReport a)=>
-        CardEventGroups.Join(ModText.Get("orbs.activation")+a.Id,a.Round>0?GameLabels.Turn(a.Round):"",
+        CardEventGroups.Join(ModText.Get("orbs.activation",a.Id),a.Round>0?GameLabels.Turn(a.Round):"",
             a.Kind switch {OrbHistory.Evoke=>GameLabels.Evoke,OrbHistory.Passive=>ModText.Get("orbs.passive"),_=>""},
             OrbReason(a.Reason),OrbSlot(a.Slot),a.RemovedFromQueue switch {
                 true=>ModText.Get("orbs.removedFromQueue",GameLabels.OrbSlot),
@@ -135,7 +135,7 @@ internal sealed partial class ContributionPage
         {
             var group=byOrb[orb.Id];
             string caption=!grouped && types.Count>1?Display([battle],orb.PlayerId,orb.ModelId):
-                CardEventGroups.Join(grouped?"#"+orb.Id:OrbTitle(battle,orb),orb.ChannelObserved && orb.Round>0?GameLabels.Turn(orb.Round):"");
+                CardEventGroups.Join(grouped?ModText.Get("orbs.number",orb.Id):OrbTitle(battle,orb),orb.ChannelObserved && orb.Round>0?GameLabels.Turn(orb.Round):"");
             var fold=overlay.Section(rows,scope+":"+orb.Id,caption,body=>
             {
                 Texture2D? Art(OrbCause? cause)=>cause==null?null:cause.Card is {} card?
@@ -163,7 +163,7 @@ internal sealed partial class ContributionPage
                     int number=0;
                     foreach(var hit in settlement.Hits)
                     {
-                        var line=Text(entry,CardEventGroups.Join("#"+(++number),EnemyVitalsText.ForHit(battle,hit)));
+                        var line=Text(entry,CardEventGroups.Join(ModText.Get("damage.hitNumber",++number),EnemyVitalsText.ForHit(battle,hit)));
                         DrawHitOutcome(entry,hit,[battle]);
                         line.SetMeta("target_id",hit.TargetId);
                     }

@@ -62,7 +62,8 @@ internal sealed class ReportDetailRow
             link.Alignment=HorizontalAlignment.Left;
             link.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
             link.AddThemeConstantOverride("icon_max_width",38);
-            if(!string.IsNullOrEmpty(hint))ReportHints.Set(link,hint);
+            if(string.IsNullOrEmpty(hint) || hint==title)ReportHints.WhenClipped(link);
+            else ReportHints.Set(link,hint);
             row.AddChild(link);
         }
         if(afterTitle!=null)

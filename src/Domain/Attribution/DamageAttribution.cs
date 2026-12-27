@@ -24,7 +24,7 @@ public sealed class DamageModifier
 public sealed partial class BattleLedger
 {
     private void AttributeModifiers(HitReport hit, IReadOnlyList<DamageModifier> modifiers, decimal raw,
-        decimal? cap, decimal? available)
+        decimal? cap, decimal? available, DamageModifier? growth)
     {
         // Bound the work done on the game's UI thread. Preserve observed damage even when
         // a mod supplies too many distinct modifiers for an exact counterfactual.
@@ -66,7 +66,12 @@ public sealed partial class BattleLedger
         for (int j = 0; j < count; j++)
             if (modifiers[j].RequiresIndex is int prerequisite && (prerequisite < 0 || prerequisite >= j)) return;
 
-        int combinations = 1 << count;
+        // Growth is already included in raw. Give it one extra bit, evaluated
+        // before all ordinary factors without shifting their prerequisite indices.
+        // At the enumeration limit keep the original modifier attribution intact.
+        bool split=count<12 && growth is {Additive:>0,Owners.Count:>0} && growth.Additive<=raw;
+        int factors=count+(split?1:0);
+        int combinations = 1 << factors;
         var values = new decimal[combinations];
         for (int mask = 0; mask < combinations; mask++)
         {
@@ -76,7 +81,7 @@ public sealed partial class BattleLedger
                 if (modifiers[j].RequiresIndex is int prerequisite && (enabled & (1 << prerequisite)) == 0)
                     enabled &= ~(1 << j);
             }
-            decimal value = raw;
+            decimal value = split && (mask & (1<<count))==0 ? raw-growth!.Additive : raw;
             for (int start = 0; start < count; start = groupEnds[start])
             {
                 decimal factor = 1;
@@ -96,8 +101,9 @@ public sealed partial class BattleLedger
         if (values[combinations - 1] != actual) return;
         hit.AttributionStatus = "complete";
 
-        var shares = MarginalShares(values, count);
+        var shares = MarginalShares(values, factors);
         for (int j = 0; j < count; j++) CreditModifier(hit, modifiers[j], shares[j]);
+        if(split)CreditModifier(hit,growth!,shares[count]);
     }
 
     // Average the observed effect of adding each modifier over every possible ordering.
@@ -136,7 +142,7 @@ public sealed partial class BattleLedger
                 : new List<Contribution> { new() { PlayerId = modifier.PlayerId, Source = modifier.Source, Amount = Math.Abs(share) } };
         foreach (var part in credited)
         {
-            part.EffectSource = modifier.Source;
+            if(modifier.Source.Length>0)part.EffectSource = modifier.Source;
             if (share < 0) part.Amount = -part.Amount;
             hit.Contributions.Add(part);
             if (part.PlayerId.Length == 0 || part.Amount <= 0) continue;
@@ -160,16 +166,16 @@ public sealed partial class BattleLedger
 
     private static void AddPart(List<Contribution> parts, string playerId, string source, decimal amount,
         string trigger = "", string triggerPlayerId = "", string effectSource = "",string playId="", string triggerPlayId="",
-        int orbActivationId=0)
+        int orbActivationId=0,int? appliedRound=null)
     {
         if (trigger.Length > 0 && triggerPlayerId.Length == 0) triggerPlayerId = playerId;
         var part = parts.Find(p => p.PlayerId == playerId && p.Source == source &&
             p.Trigger == trigger && p.TriggerPlayerId == triggerPlayerId && p.EffectSource == effectSource &&
-            p.PlayId==playId && p.TriggerPlayId==triggerPlayId && p.OrbActivationId==orbActivationId);
+            p.PlayId==playId && p.TriggerPlayId==triggerPlayId && p.OrbActivationId==orbActivationId && p.AppliedRound==appliedRound);
         if (part == null)
         {
             part = new Contribution { PlayerId = playerId, Source = source, Trigger = trigger, TriggerPlayerId = triggerPlayerId,
-                EffectSource = effectSource, PlayId=playId, TriggerPlayId=triggerPlayId, OrbActivationId=orbActivationId };
+                EffectSource = effectSource, PlayId=playId, TriggerPlayId=triggerPlayId, OrbActivationId=orbActivationId,AppliedRound=appliedRound };
             parts.Add(part);
         }
         part.Amount += amount;
@@ -186,7 +192,7 @@ public sealed partial class BattleLedger
             var part = current[i];
             decimal amount = i == current.Count - 1 ? remaining : total * part.Amount / weight;
             shares.Add(new Contribution { PlayerId = part.PlayerId, Source = part.Source, Amount = amount,
-                StatusStacks=showStacks?part.Amount:null,
+                StatusStacks=showStacks?part.Amount:null,AppliedRound=part.AppliedRound,
                 Trigger = part.Trigger, TriggerPlayerId = part.TriggerPlayerId, EffectSource = part.EffectSource,
                 PlayId=part.PlayId, TriggerPlayId=part.TriggerPlayId, OrbActivationId=part.OrbActivationId });
             remaining -= amount;
@@ -203,7 +209,8 @@ public sealed partial class BattleLedger
     {
         var parts = Balance(target, status);
         if (delta > 0)
-            AddPart(parts, playerId, source, delta, trigger, triggerPlayerId, playId:playId, triggerPlayId:triggerPlayId);
+            AddPart(parts, playerId, source, delta, trigger, triggerPlayerId, playId:playId, triggerPlayId:triggerPlayId,
+                appliedRound:EffectMetrics.IsDoom(status)?CurrentRound:null);
         else if (delta < 0)
             SyncStatus(target, status, Math.Max(0, parts.Sum(p => p.Amount) + delta));
     }

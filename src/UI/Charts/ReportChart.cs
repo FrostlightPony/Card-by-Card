@@ -22,11 +22,13 @@ internal static class ReportChart
         public Dictionary<string,ChartKind> KindsByAxis {get;set;}=new();
         internal string Dimension="",SelectedFight="",SelectedBalanceFight="";
         internal Action? Changed;
+        internal int LiveDoom=1,CompletedDoom;
+        internal bool SettledDoom;
     }
     internal sealed record MetricGroup(string Key,string Name,Texture2D? Icon);
     internal sealed record Choice(string Key,string Name,Texture2D? Icon=null,bool IsBalance=false,bool Categorical=false,
         ChartKind DefaultKind=ChartKind.Bars,MetricGroup? Group=null,string? MenuLabel=null,bool IsRoundAxis=false,
-        string? Section=null,string Hint="");
+        string? Section=null,string Hint="",bool IsAverage=false);
     private static int DefaultMetricPriority(Choice metric)=>metric.Key switch
     {
         ContributionTrend.TotalDamage=>0,
@@ -47,7 +49,7 @@ internal static class ReportChart
         Func<string,string,ChartData> query,Func<decimal,string> format,State? state=null,
         Func<Choice,IReadOnlyList<Choice>>? dimensionsFor=null,bool allowBoxplot=true,State? sharedKinds=null,bool turnRates=false,
         Func<string,Texture2D?>? categoryIcon=null,Func<string,Color>? categoryColor=null,bool inlineLegend=false,
-        bool metricInSidebar=false,Action? axesChanged=null)
+        bool metricInSidebar=false,Action? axesChanged=null,bool tabs=false,Func<Action,Control>? partSelector=null,bool fitColumn=false,DoomChart? doom=null)
     {
         if(metrics.Count==0 || dimensions.Count==0)throw new ArgumentException("Chart axes require choices.");
         var choices=metrics.OrderBy(DefaultMetricPriority).ToList();
@@ -90,7 +92,9 @@ internal static class ReportChart
         SelectMetric(selected);
         var scale=Picker("BoxScale",[new("auto",ModText.Get("chart.scaleAuto")),new("linear",ModText.Get("chart.scaleLinear")),new("sqrt",ModText.Get("chart.scaleSqrt"))]);
         scale.Select(Math.Clamp(state.BoxScale,0,scale.ItemCount-1));
-        var panel=new ChartPanel((Control?)metric??caption!,dimension,type,mode,scale,inlineLegend,mixedAxes);
+        var panel=new ChartPanel((Control?)metric??caption!,dimension,type,mode,scale,inlineLegend,mixedAxes,fitColumn);
+        doom?.Attach(panel);
+        var sync=tabs?AddTabs(panel,dimensions,dimension,mode,state.SelectedFight):null;
         panel.Canvas.BoxHint=b=>ModText.Get("chart.boxSummary",b.Count,format(b.Median),format(b.Q1),format(b.Q3),b.Outliers.Length);
         panel.Canvas.FormatValue=format;
         panel.Canvas.MissingText=ModText.Get("chart.missing");
@@ -98,9 +102,10 @@ internal static class ReportChart
         {
             var axisChoice=activeDimensions![dimension.Selected];
             string axis=axisChoice.Key;
+            doom?.Reset();
             var raw=query(selected.Key,axis);
             string unit=raw.Weighted?" "+ModText.Get("rates.turn"):"";
-            string title=selected.Name+unit;
+            string title=axisChoice.IsAverage?ModText.Get("chart.mean",selected.Name):selected.Name+unit;
             if(metric!=null)
             {
                 metric.Text=title;
@@ -118,10 +123,11 @@ internal static class ReportChart
             type.Visible=!data.Grouped;
             dimension.Visible=!data.Grouped && activeDimensions.Count>1;
             bool balance=selected.IsBalance;
-            bool canUsePie=!balance && data.CanUsePie;
+            bool canUsePie=!balance && !axisChoice.IsAverage && data.CanUsePie;
             type.SetItemDisabled((int)ChartKind.Pie,!canUsePie);
             bool cumulative=Cumulative(axisChoice);
-            var initial=axisChoice.IsRoundAxis || cumulative || balance?ChartKind.Line:axisChoice.DefaultKind;
+            var initial=axisChoice.IsRoundAxis && !data.Points.Any(p=>p.Parts!=null) || cumulative || balance ||
+                raw.ComparisonName!=null && selected.Key==ContributionTrend.TotalDamage?ChartKind.Line:axisChoice.DefaultKind;
             // Earlier versions stored one explicit type per chart. New time series
             // remember manual choices separately for each axis and display mode.
             if(sharedKinds==null && state.Kind>=0)initial=(ChartKind)state.Kind;
@@ -133,10 +139,11 @@ internal static class ReportChart
             bool horizontal=categorical && data.ComparisonName==null && data.Points.All(p=>p.Value is null or >=0);
             type.SetItemDisabled((int)ChartKind.Horizontal,!horizontal);
             if(!horizontal && type.Selected==(int)ChartKind.Horizontal)type.Select((int)ChartKind.Bars);
+            bool rangeChanged=state.Dimension!=axis;
             state.Dimension=axis;
             bool pie=type.Selected==(int)ChartKind.Pie;
             bool distribution=type.Selected==(int)ChartKind.Boxplot;
-            mode.Disabled=pie || distribution || balance || categorical;
+            mode.Disabled=pie || distribution || balance || categorical || axisChoice.IsAverage;
             mode.Select(!mode.Disabled && cumulative?1:0);
             if(!mode.Disabled && mode.Selected==1)data=raw.ForDisplay(cumulative:true);
             mode.Visible=!mode.Disabled;
@@ -158,14 +165,20 @@ internal static class ReportChart
             panel.Canvas.Accent=data.ComparisonName==null?ReportPalette.Accent:ReportPalette.Get("ChartDamage");
             panel.Canvas.CategoryIcon=categorical?categoryIcon:null;
             panel.Canvas.CategoryColor=categorical?categoryColor:null;
+            panel.Canvas.PartColor=categoryColor;
             panel.Canvas.SeriesColor=pie?ReportPalette.Series:null;
             panel.Canvas.PrimaryName=title;
             panel.Canvas.ComparisonColor=ReportPalette.Get("ChartDoom");
-            panel.SetData(data,(ChartKind)type.Selected,categorical);
+            rangeChanged|=panel.Cumulative!=(mode.Selected==1);
+            panel.Cumulative=mode.Selected==1;
+            var selectedKind=(ChartKind)type.Selected;
+            panel.SetData(doom?.Present(data,selectedKind,panel.Canvas)??data,selectedKind,categorical);
+            sync?.Invoke();
+            if(rangeChanged)panel.RangeChanged?.Invoke();
         }
         string ModeKey(Choice axis)=>$"{(turnRates?"rate":"value")}:{(axis.IsRoundAxis?"rounds":axis.Key)}:{selected.Key}";
 
-        bool Cumulative(Choice axis)=>!axis.Categorical && !selected.IsBalance &&
+        bool Cumulative(Choice axis)=>!axis.Categorical && !axis.IsAverage && !selected.IsBalance &&
             state.Cumulative.GetValueOrDefault(ModeKey(axis),axis.IsRoundAxis && !turnRates && DefaultCumulative(selected.Key));
         string KindKey(Choice axis)=>axis.Categorical?axis.Key:
             (axis.IsRoundAxis?"rounds":axis.Key)+(Cumulative(axis)?":cumulative":"");
@@ -217,9 +230,87 @@ internal static class ReportChart
             Refresh();
             state.Changed?.Invoke();
         };
+        if(partSelector!=null)panel.AddPartSelector(partSelector(Refresh));
         panel.ThemeChanged+=Refresh;
         Refresh();
         return panel;
+    }
+
+    internal static void AddSelection(Container parent,string name,string caption,Action clear)
+    {
+        var chip=CombatReportOverlay.ActionButton(caption+"  ×",clear);
+        chip.Name=name;
+        chip.AccessibilityName=ModText.Get("chart.clearSelection");
+        ReportHints.Set(chip,chip.AccessibilityName);
+        parent.AddChild(chip);
+    }
+
+    internal static void AddHeading(ChartPanel chart,string name,Choice metric)
+    {
+        chart.SizeFlagsVertical=Control.SizeFlags.ExpandFill;
+        chart.Canvas.Name=name;
+        var heading=new HBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+        chart.Options.AddChild(heading);
+        chart.Options.MoveChild(heading,0);
+        var title=ReportSelectionRow.AddTitle(heading,metric.Name,metric.Icon,iconSize:new(27,27));
+        title.VerticalAlignment=VerticalAlignment.Center;
+        title.AddThemeFontSizeOverride("font_size",22);
+    }
+
+    private static Button Tab(HBoxContainer row,OptionButton picker,string name,string text,int index)
+    {
+        var button=RoomPage.RoomMenuButton(row,name,text,false,()=>
+        {
+            picker.Select(index);
+            picker.EmitSignal(OptionButton.SignalName.ItemSelected,(long)index);
+        });
+        button.AddThemeFontSizeOverride("font_size",17);
+        button.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
+        return button;
+    }
+
+    internal static void AddMetricTabs(ChartPanel panel,params (string Key,string Label)[] metrics)
+    {
+        if(panel.MetricPicker is not {} picker)return;
+        var row=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ShrinkCenter};
+        panel.AxisRow.AddChild(row);
+        panel.AxisRow.MoveChild(row,picker.GetIndex()+1);
+        var indices=Enumerable.Range(0,picker.ItemCount).Where(i=>!picker.GetPopup().IsItemSeparator(i))
+            .ToDictionary(i=>picker.GetItemMetadata(i).AsString());
+        var tabs=metrics.ToDictionary(m=>indices[m.Key],m=>Tab(row,picker,"MetricTab_"+m.Key,m.Label,indices[m.Key]));
+        void Sync(long index)
+        {
+            row.Visible=tabs.ContainsKey((int)index);
+            foreach(var (key,tab) in tabs)tab.SetPressedNoSignal(index==key);
+        }
+        picker.ItemSelected+=Sync;
+        Sync(picker.Selected);
+    }
+
+    // The same selectors own state, keyboard choices and refresh for both presentations.
+    private static Action AddTabs(ChartPanel panel,IReadOnlyList<Choice> axes,OptionButton dimension,OptionButton mode,string selectedFight)
+    {
+        var range=new HBoxContainer();
+        panel.Options.AddChild(range);
+        var interval=Tab(range,mode,"ChartInterval",ModText.Get("chart.interval"),0);
+        var cumulative=Tab(range,mode,"ChartCumulative",ModText.Get("chart.cumulative"),1);
+        string Group(Choice axis)=>axis.IsRoundAxis?"rounds":axis.Key;
+        var groups=axes.Select((axis,index)=>(axis,index)).GroupBy(a=>Group(a.axis))
+            .Select(g=>g.FirstOrDefault(a=>a.axis.Key==selectedFight,g.First()));
+        var tabs=groups.ToDictionary(a=>Group(a.axis),a=>Tab(panel.AxisRow,dimension,"ChartAxis_"+Group(a.axis),
+            a.axis.MenuLabel??a.axis.Name,a.index));
+        bool many=axes.Count(a=>a.IsRoundAxis)>1;
+        dimension.Reparent(panel.Options);
+        return ()=>
+        {
+            mode.Hide();
+            range.Visible=!mode.Disabled;
+            interval.SetPressedNoSignal(mode.Selected==0);
+            cumulative.SetPressedNoSignal(mode.Selected==1);
+            var selected=axes[dimension.Selected];
+            dimension.Visible=many && selected.IsRoundAxis;
+            foreach(var (key,button) in tabs)button.SetPressedNoSignal(key==Group(selected));
+        };
     }
 
     // Both chart axes and contribution filters select a metric key, never the parent category.
@@ -308,7 +399,7 @@ internal static class ReportChart
         else metric.Select(-1);
     }
 
-    private static OptionButton Picker(string name,IReadOnlyList<Choice> options)
+    internal static OptionButton Picker(string name,IReadOnlyList<Choice> options)
     {
         var picker=ReportSortPicker.Create(name);
         picker.AddThemeConstantOverride("icon_max_width",22);

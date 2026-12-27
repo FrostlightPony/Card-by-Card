@@ -18,6 +18,18 @@ namespace CombatStatistics.UI;
 
 internal sealed partial class HudRoster(CombatReportOverlay overlay)
 {
+    internal static string[] PlayerNames(IReadOnlyList<Player> players)
+    {
+        var roster=ModRuntime.Current?.Players;
+        var names=players.Select(p=>
+        {
+            var record=roster?.Find(r=>r.Id==GameCapture.PlayerId(p));
+            string name=record!=null?PlayerLabel(record):p.Creature.Name;
+            return string.IsNullOrWhiteSpace(name)?p.Character.Title.GetFormattedText():name;
+        }).ToArray();
+        return names.Select((name,i)=>names.Count(n=>n==name)>1?SeatName(name,i):name).ToArray();
+    }
+
     internal readonly Button statusToggle=new() {Name="ToggleStatusWindow",ToggleMode=true,SizeFlagsVertical=Control.SizeFlags.ShrinkCenter};
     internal readonly PanelContainer statusWindow=new() {Name="LiveStatusWindow",Visible=false,MouseFilter=Control.MouseFilterEnum.Ignore};
     internal readonly HudFrame statusPanel=new() {Name="PartyStatusPanel",SizeFlagsHorizontal=Control.SizeFlags.ShrinkBegin,MouseFilter=Control.MouseFilterEnum.Pass};
@@ -96,10 +108,9 @@ internal sealed partial class HudRoster(CombatReportOverlay overlay)
     internal void UpdateStatusLabels()
     {
         statusTitle.Text=ModText.Get("miniWindow.teamStatus");
-        allyHandToggle.Text=ModText.Get("miniWindow.handsShort");
+        handsTitle.Text=allyHandToggle.Text=ModText.Get("miniWindow.handsShort");
         allyHandToggle.AccessibilityName=ModText.Get("miniWindow.allyHands");
         ReportHints.Set(allyHandToggle,allyHandToggle.AccessibilityName);
-        allyHandToggle.SetPressedNoSignal(overlay.preferences.ShowAllyHands && HandsAttached);
         overlay.Hud.UpdatePaneSwitch(HudWindow.Status);
         statusHide.AccessibilityName=ModText.Get("miniWindow.hideStatus");
         ReportHints.Set(statusHide,statusHide.AccessibilityName);
@@ -138,16 +149,10 @@ internal sealed partial class HudRoster(CombatReportOverlay overlay)
         {
             nextStatusRefresh=now+250;
             var self=LiveDeck.LocalPlayer();
-            bool combat=GameCapture.InCombat;
+            bool combat=overlay.Hud.hudCombat;
             overlay.Hud.statusPlayerOrder.Visible=players.Count>1;
-            allyHandToggle.Visible=combat && self!=null && players.Count>1;
-            var roster=ModRuntime.Current?.Players;
-            string[] names=players.Select(p=>
-            {
-                var record=roster?.Find(r=>r.Id==GameCapture.PlayerId(p));
-                string name=record!=null?MemberName(roster!,record):p.Creature.Name;
-                return string.IsNullOrWhiteSpace(name)?p.Character.Title.GetFormattedText():name;
-            }).ToArray();
+            allyHandToggle.Visible=self!=null && players.Count>1;
+            var names=PlayerNames(players);
             if(redraw || !statusPlayers.Select(row=>row.Player).SequenceEqual(players))
             {
                 ClearStatusPlayers();
@@ -155,17 +160,18 @@ internal sealed partial class HudRoster(CombatReportOverlay overlay)
                 overlay.Hud.ApplyPaneOpacity(HudWindow.Status);
                 overlay.Hud.ApplyPaneOpacity(HudWindow.Hands);
             }
-            bool handsOpen=allyHandToggle.Visible && overlay.preferences.Hud.Panes[HudWindow.Hands].Enabled &&
-                (HandsAttached?overlay.Hud.ShowsPane(HudWindow.Status):overlay.Hud.ShowsPane(HudWindow.Hands));
-            var shownHands=overlay.preferences.Hud.Panes[HudWindow.Hands].Slice(players.Where(p=>p!=self && ShowAllyHand(p))
-                .OrderBy(p=>overlay.Hud.PlayerOrderIndex(GameCapture.PlayerId(p)))).ToHashSet();
-            allyHandToggle.SetPressedNoSignal(overlay.preferences.Hud.Panes[HudWindow.Hands].Enabled && HandsAttached);
-            UpdateHandChoices(players,names,self,handsOpen);
+            bool attached=HandsAttached;
+            var hands=overlay.preferences.Hud.Panes[HudWindow.Hands];
+            bool handsOpen=allyHandToggle.Visible && hands.Enabled &&
+                (attached?statusWindow.Visible:overlay.Hud.ShowsPane(HudWindow.Hands));
+            var shownHands=combat && handsOpen?hands.Slice(players.Where(p=>p!=self && ShowAllyHand(p))
+                .OrderBy(p=>overlay.Hud.PlayerOrderIndex(GameCapture.PlayerId(p)))).ToHashSet():null;
+            allyHandToggle.SetPressedNoSignal(hands.Enabled && attached);
+            UpdateHandChoices(players,names,self,handsOpen && (combat || !attached));
             for(int i=0;i<players.Count;i++)
             {
-                string name=names.Count(n=>n==names[i])>1?"#"+(i+1)+" "+names[i]:names[i];
-                statusPlayers[i].Update(name,combat,handsOpen && shownHands.Contains(players[i]),
-                    overlay.preferences.ShowHandCardNames,Math.Clamp(overlay.preferences.HandFontSize,HandFontMin,HandFontMax),!HandsAttached);
+                statusPlayers[i].Update(names[i],combat,shownHands?.Contains(players[i])==true,
+                    overlay.preferences.ShowHandCardNames,Math.Clamp(overlay.preferences.HandFontSize,HandFontMin,HandFontMax),!attached);
             }
             overlay.Hud.OrderPlayerRows(statusRows,HudWindow.Status);
             overlay.Hud.OrderPlayerRows(handsRows,HudWindow.Hands,include:row=>row.Visible);
@@ -273,6 +279,7 @@ internal sealed partial class HudRoster(CombatReportOverlay overlay)
             body.AddChild(heading);
             name=ReportMetricBadge.Add(heading,"StatusName",portrait,"",18);
             var identity=name.GetParent<Control>();
+            ReportHints.WhenClipped(identity,name);
             identity.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
             identity.AnchorRight=.5f;
             identity.OffsetRight=-4;
@@ -310,11 +317,7 @@ internal sealed partial class HudRoster(CombatReportOverlay overlay)
         internal void Update(string caption,bool combat,bool showHand,bool showCardNames,int fontSize,bool detached)
         {
             var actor=Player.Creature;
-            if(name.Text!=caption)
-            {
-                name.Text=caption;
-                ReportHints.Set(name.GetParent<Control>(),caption);
-            }
+            if(name.Text!=caption)name.Text=caption;
             UpdateHealth(hp,actor,combat);
             UpdatePotions();
             resources.Visible=combat && Player.PlayerCombatState!=null;

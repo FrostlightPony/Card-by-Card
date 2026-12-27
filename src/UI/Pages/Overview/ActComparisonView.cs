@@ -13,9 +13,13 @@ namespace CombatStatistics.UI;
 
 internal sealed class ActComparisonPage(CombatReportOverlay overlay)
 {
+    private readonly ReportPlayerSelector plotPlayers=new();
+    private int? sortAct;
     internal void ResetReport()
     {
         comparisonCards=null;
+        plotPlayers.Clear();
+        sortAct=null;
         compareCardActs=showCardActChart=false;
     }
 
@@ -137,7 +141,7 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
                 detail+="\n"+ModText.Get("overview.contributionFormula",N(score.Dealt),N(score.Assist),N(score.Received));
             if(metric=="out/protection" && value.Defense!=null)detail+="\n"+HudRankings.ProtectionDetails(value.Defense);
             return (value.Value(metric),"",detail);
-        });
+        },players:players);
     }
 
     private void DrawCardActs(VBoxContainer host,List<BattleReport> battles,string owner,List<ContributionPage.ContributionSource> cards)
@@ -153,9 +157,9 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
         {
             var face=faces[i];
             string title=overlay.Contribution.ContributionName(battles,c,withBadges:table);
-            if(face.GenerationSource.Length>0)title+="  ← "+Display(battles,owner,face.GenerationSource);
-            else if(face.Origin=="generated")title+="  ("+GameLabels.CardsGenerated+")";
-            return new ComparisonSeries(N(i),title,RecordedCardArt(face,face.CardId));
+            string source=face.GenerationSource.Length>0?"  ← "+Display(battles,owner,face.GenerationSource):
+                face.Origin=="generated"?"  ("+GameLabels.CardsGenerated+")":"";
+            return new ComparisonSeries(N(i),title+source,RecordedCardArt(face,face.CardId),title);
         }).ToList();
         var metrics=new List<ReportChart.Choice> {
             new("perDamage",ModText.Get("compare.damage"),HudWorkspace.RankingIcon(HudMetric.CardDamage)),
@@ -193,6 +197,7 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
         Dictionary<int,ActComparison.Card?[]> values,List<DeckCardRow> faces,List<ComparisonSeries> members,
         List<ReportChart.Choice> metrics,string owner)
     {
+        if(acts.Count==0)return;
         var state=overlay.Contribution.TrendState("CardActs",ChartKind.Bars);
         var selected=metrics.Find(m=>m.Key==state.Metric)??metrics[0];
         var picker=ReportSortPicker.Create("CardActMetric");
@@ -221,74 +226,96 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
         table.AddChild(title);
         bool Missing(ActComparison act)=>!act.Complete || act.Battles.Count>0 &&
             !act.Battles.Any(b=>b.Players.Exists(p=>p.Id==owner));
+        int sortColumn=acts.FindIndex(a=>a.Number==sortAct);
+        if(sortColumn<0)sortColumn=acts.Count-1;
         foreach(var act in acts)
         {
-            string text=ModText.Get("route.actName",act.Number);
-            if(Missing(act))text+="\n"+ModText.Get("compare.missing");
-            var header=HudRankings.HudText(text,18);
-            header.HorizontalAlignment=HorizontalAlignment.Center;
+            bool active=act.Number==acts[sortColumn].Number;
+            var header=RoomPage.RoomMenuButton(table,"SortAct_"+act.Number,ActLabel(act)+(active?"  ↓":""),active,()=>
+            {
+                sortAct=act.Number;
+                overlay.resetScroll=overlay.refreshRequested=true;
+            });
             header.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
-            header.CustomMinimumSize=new(92,0);
-            table.AddChild(header);
+            header.AddThemeFontSizeOverride("font_size",18);
         }
 
         var rows=Enumerable.Range(0,faces.Count).Select(i=>
-        {
-            var metricsByAct=acts.Select(a=>values[a.Number][i]?.Value(selected.Key)).ToList();
-            return (Index:i,Values:metricsByAct,Best:metricsByAct.Max());
-        }).OrderByDescending(row=>row.Best).ThenBy(row=>row.Index);
+            (Index:i,Values:acts.Select(a=>values[a.Number][i]?.Value(selected.Key)).ToArray()))
+            .OrderByDescending(row=>row.Values[sortColumn]).ThenBy(row=>row.Index).ToList();
+        decimal max=rows.SelectMany(row=>row.Values).OfType<decimal>().DefaultIfEmpty().Max();
         var battles=acts.SelectMany(a=>a.Battles).ToList();
+        var idle=new StyleBoxEmpty();
+        var hover=Plate(ReportPalette.Hover,Colors.Transparent,5);
+        float valueWidth=Math.Max(66,title.GetThemeFont("font").GetStringSize(N(max)+"  ×1",fontSize:18).X);
         foreach(var row in rows)
         {
             var member=members[row.Index];
             var name=new HBoxContainer();
             name.AddThemeConstantOverride("separation",9);
             if(member.Icon!=null)name.AddChild(RoomPage.RoomImage("CardArt",member.Icon,new(44,34)));
-            if(CardDetails.FaceBadges(faces[row.Index],battles,owner) is {} badges)
-                name.AddChild(badges);
-            var caption=Text(name,member.Name);
+            if(CardDetails.FaceBadges(faces[row.Index],battles,owner) is {} badges)name.AddChild(badges);
+            var caption=Text(name,member.Caption);
+            if(member.Name!=member.Caption)ReportHints.Set(caption,member.Name);
             caption.AddThemeFontSizeOverride("font_size",19);
             table.AddChild(name);
+            var cells=new List<Button>();
+            void Highlight(bool on)
+            {
+                caption.AddThemeColorOverride("font_color",on?ReportPalette.Accent:ReportPalette.Ink);
+                foreach(var button in cells)button.AddThemeStyleboxOverride("normal",on?hover:idle);
+            }
             for(int col=0;col<acts.Count;col++)
             {
                 var act=acts[col];
                 var card=values[act.Number][row.Index];
                 if(card==null || row.Values[col] is not decimal value)
                 {
-                    var empty=ReportNote(Missing(act)?"":"—");
+                    var empty=ReportNote(Missing(act)?ModText.Get("compare.missing"):
+                        card==null?"—":ModText.Get("compare.notPlayed"));
                     empty.HorizontalAlignment=HorizontalAlignment.Center;
                     empty.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
                     if(!Missing(act))ReportHints.Set(empty,ModText.Get(card==null?"compare.absent":"compare.unplayed"));
                     table.AddChild(empty);
                     continue;
                 }
-                bool peak=value>0 && value==row.Best && row.Values.Count(v=>v!=null)>1 && row.Values.Count(v=>v==value)==1;
-                string hint=member.Name+"  "+ModText.Get("route.actName",act.Number)+"\n"+selected.Name+"  "+N(value);
-                if(selected.Key!="plays")hint+="\n"+ModText.Get("compare.usage",card.Plays);
+                string hint=member.Name+"  "+ActLabel(act)+"\n"+selected.Name+"  "+N(value);
+                if(selected.Key is "perDamage" or "perBlock")
+                {
+                    decimal total=selected.Key=="perDamage"?card.Damage:card.Block;
+                    string relation=decimal.Round(value,2)==value?" = ":" ≈ ";
+                    hint+="\n"+N(total)+" ÷ "+card.Plays+relation+N(value);
+                }
+                else if(selected.Key!="plays")hint+="\n"+ModText.Get("compare.usage",card.Plays);
                 var cell=ActionButton("",()=>OpenActCard(act.Number,faces[row.Index]));
                 cell.Name="ActCard_"+act.Number+"_"+row.Index;
                 cell.AccessibilityName=hint;
                 cell.MouseDefaultCursorShape=Control.CursorShape.PointingHand;
                 cell.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
-                cell.AddThemeStyleboxOverride("normal",peak?
-                    Plate(ReportPalette.Selected,Colors.Transparent,4):new StyleBoxEmpty());
+                cell.AddThemeStyleboxOverride("normal",idle);
+                cell.AddThemeStyleboxOverride("hover",hover);
+                cells.Add(cell);
+                cell.MouseEntered+=()=>Highlight(true);
+                cell.MouseExited+=()=>Highlight(false);
                 table.AddChild(cell);
-                var stack=new VBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore,
-                    Alignment=BoxContainer.AlignmentMode.Center};
-                stack.AddThemeConstantOverride("separation",0);
-                cell.AddChild(stack);
-                stack.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-                var number=HudRankings.HudText(N(value),20);
-                number.HorizontalAlignment=HorizontalAlignment.Center;
-                number.AddThemeColorOverride("font_color",peak?ReportPalette.Accent:ReportPalette.Ink);
-                stack.AddChild(number);
-                if(selected.Key!="plays")
-                {
-                    var usage=ReportNote(ModText.Get("compare.usage",card.Plays));
-                    usage.HorizontalAlignment=HorizontalAlignment.Center;
-                    stack.AddChild(usage);
-                }
-                cell.CustomMinimumSize=stack.GetCombinedMinimumSize()+new Vector2(16,8);
+                var line=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+                cell.AddChild(line);
+                line.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+                line.OffsetLeft=8;
+                line.OffsetRight=-8;
+                line.AddThemeConstantOverride("separation",10);
+                var track=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,
+                    SizeFlagsVertical=Control.SizeFlags.ShrinkCenter,MouseFilter=Control.MouseFilterEnum.Ignore,
+                    CustomMinimumSize=new(55,0)};
+                line.AddChild(track);
+                ReportMeter.Add(track,"ActValue",value,max,ReportPalette.Accent);
+                string suffix=selected.Key!="plays" && card.Plays==1?"  ×1":"";
+                var number=HudRankings.HudText(N(value)+suffix,18);
+                number.MouseFilter=Control.MouseFilterEnum.Ignore;
+                number.CustomMinimumSize=new(valueWidth,0);
+                number.HorizontalAlignment=HorizontalAlignment.Right;
+                line.AddChild(number);
+                cell.CustomMinimumSize=line.GetCombinedMinimumSize()+new Vector2(16,12);
                 ReportHints.Set(cell,hint);
             }
         }
@@ -303,14 +330,22 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
         overlay.Route.SelectRouteAct(act);
     }
 
-    private sealed record ComparisonSeries(string Key,string Name,Texture2D? Icon);
+    private static string ActLabel(ActComparison act)
+    {
+        string count=act.Complete?ModText.Get(act.Battles.Count==1?"common.battleCount.one":"common.battleCount.other",act.Battles.Count):
+            ModText.Get("compare.missing");
+        return ModText.Get("route.actName",act.Number)+"  "+count;
+    }
+
+    private sealed record ComparisonSeries(string Key,string Name,Texture2D? Icon,string Caption="");
 
     private void DrawActs(VBoxContainer host,string key,List<ReportChart.Choice> metrics,List<ActComparison> acts,
-        List<ComparisonSeries> members,Func<ActComparison,int,string,(decimal? Value,string Caption,string Detail)> read,List<DeckCardRow>? faces=null)
+        List<ComparisonSeries> members,Func<ActComparison,int,string,(decimal? Value,string Caption,string Detail)> read,
+        List<DeckCardRow>? faces=null,List<PlayerReport>? players=null)
     {
         if(members.Count==0 || acts.Count==0)return;
         var lookup=members.Select((s,i)=>(s.Key,s.Icon,Index:i)).ToDictionary(s=>s.Key);
-        var labels=acts.ToDictionary(a=>a.Number,a=>ModText.Get("route.actName",a.Number));
+        var labels=acts.ToDictionary(a=>a.Number,ActLabel);
         ChartData Query(string metric,string axis)
         {
             var points=new List<ChartPoint>();
@@ -318,6 +353,7 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
             for(int i=0;i<members.Count;i++)
             {
                 var member=members[i];
+                if(players!=null && !plotPlayers.Includes(member.Key))continue;
                 var (value,caption,detail)=read(act,i,metric);
                 points.Add(new ChartPoint(member.Key,member.Name,value,detail,Group:labels[act.Number],Caption:caption));
             }
@@ -328,7 +364,10 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
         var chart=ReportChart.Create(metrics,[new("acts",ModText.Get("compare.acts"),Categorical:true)],
             Query,v=>v.ToString("0.##"),state,allowBoxplot:false,
             categoryColor:id=>faces==null?overlay.ReportPlayerColor(id):ReportPalette.Series(lookup[id].Index),
-            categoryIcon:id=>lookup[id].Icon,inlineLegend:faces==null);
+            categoryIcon:id=>lookup[id].Icon,inlineLegend:players!=null,
+            partSelector:players is {Count:>1}?refresh=>plotPlayers.Draw(overlay,players,refresh):null);
+        if(players!=null)
+            ReportChart.AddMetricTabs(chart,(nameof(HudMetric.Damage),ModText.Get("rates.total")),("mean",ModText.Get("compare.perFight")));
         chart.Name=key;
         chart.SizeFlagsVertical=Control.SizeFlags.ExpandFill;
         chart.Canvas.PointSelected+=point=>

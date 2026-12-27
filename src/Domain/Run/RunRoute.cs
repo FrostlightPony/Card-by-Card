@@ -51,7 +51,11 @@ public sealed class RouteRoomReport
     public List<string> BattleIds { get; set; } = new();
 }
 
-public sealed record RoomEntryDeck(string Name,string CharacterId,bool UsesCharacterName,List<RoomDeckCard> Cards);
+public sealed record RoomEntryDeck(string Name,string CharacterId,bool UsesCharacterName,List<RoomDeckCard> Cards)
+{
+    public PlayerReport ToPlayer(string id) =>
+        new() {Id=id,Name=Name,CharacterId=CharacterId,UsesCharacterName=UsesCharacterName};
+}
 public sealed record RoomDeckCard(DeckCardSnapshot Face,int Count);
 
 public sealed record RouteEventPage(List<RouteEventOption> Options)
@@ -106,6 +110,8 @@ public sealed record RouteRewardAction(RouteChoiceReport Label, string Id, bool 
 public sealed record RouteRestAction(string OptionId,List<RouteRestCard> Cards,List<RouteRestHeal> Healing);
 public sealed record RouteRestCard(DeckCardSnapshot Before,DeckCardSnapshot? After=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<UpgradeStat>? UpgradeStats {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public decimal? DamageBefore {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

@@ -44,6 +44,8 @@ internal sealed partial class ContributionPage
 
     private static IEnumerable<(string,string,string)> SettledMetrics(FollowUpResult result,List<BattleReport> battles)
     {
+        foreach(var metric in result.Amounts.Keys.Where(UpgradeExtra))
+            yield return (metric,MetricName(FollowIcon(metric)),UtilityAmount(FollowIcon(metric),result.Amounts[metric]));
         foreach(var metric in EffectMetrics.DirectKeys(result.Amounts.Keys))
         {
             var name=metric=="damage"?ModText.Get("chart.directDamage"):
@@ -84,7 +86,8 @@ internal sealed partial class ContributionPage
             cell.AddChild(ReportNote(label));
             var value=new HBoxContainer();
             cell.AddChild(value);
-            CardDetails.AddMetricBadges(value,[metric],battles,owner,explanation:ModText.Get("follow.resultHint"));
+            CardDetails.AddMetricBadges(value,[(FollowIcon(metric.Item1),metric.Item2,metric.Item3)],battles,owner,
+                explanation:UpgradeExtra(metric.Item1)?UpgradeHint(metric.Item1):ModText.Get("follow.resultHint"));
         }
     }
 
@@ -110,7 +113,8 @@ internal sealed partial class ContributionPage
         {
             var stats=FollowUpResult.Combine(rows.Select(x=>indexed[x]));
             var values=new List<string>{N(stats.Plays)};
-            values.AddRange(fields.Select(f=>stats.Amounts.TryGetValue(f.Item1,out var value)?N(value):"—"));
+            values.AddRange(fields.Select(f=>stats.Amounts.TryGetValue(f.Item1,out var value)
+                ?UtilityAmount(FollowIcon(f.Item1),value):"—"));
             return OutcomeValues(values,false,width);
         }
         foreach(var fight in fights)
@@ -122,7 +126,7 @@ internal sealed partial class ContributionPage
             List<(string,string,string)> Badges(IEnumerable<FollowUpPlay> rows)
             {
                 var stats=FollowUpResult.Combine(rows.Select(x=>indexed[x]));
-                return [PlayCount(stats.Plays,true),..SettledMetrics(stats,[battle])];
+                return [PlayCount(stats.Plays,true),..SettledMetrics(stats,[battle]).Select(m=>(FollowIcon(m.Item1),m.Item2,m.Item3))];
             }
             void DrawRounds(VBoxContainer group)
             {
@@ -180,6 +184,18 @@ internal sealed partial class ContributionPage
         },false,overlay.Overview.overviewFolds,overlay.CardDetails.CardDetailSummary(visits.Count));
     }
 
+    internal void DrawDeckUpgrades(VBoxContainer host,int floor,RouteRoomReport room,IEnumerable<CardChangeReport> changes)
+    {
+        foreach(var change in changes)
+            if(change is {Metric:"cardUpgraded",BeforeCard:{} before} && change.Card.RunInstanceId.Length>0 &&
+                change.Card.RunInstanceId==before.RunInstanceId)
+                DrawSmith(host,change.RecipientId,floor,new(before,change.Card)
+                {
+                    DamageBefore=change.UpgradeDamage?.Before,DamageAfter=change.UpgradeDamage?.After,
+                    UpgradeStats=change.UpgradeStats
+                },true,room);
+    }
+
     internal void DrawSmith(VBoxContainer host,string owner,int floor,RouteRestCard card,bool overview,RouteRoomReport room)
     {
         if(card.After is not {} face || face.UpgradeLevel<=card.Before.UpgradeLevel)return;
@@ -202,7 +218,7 @@ internal sealed partial class ContributionPage
         var later=history.Where(b=>b.Floor>floor).ToList();
         if(later.Count==0)return;
         var result=SmithOutcomes.For(history,owner,floor,card,room.EntryDecks?.GetValueOrDefault(owner));
-        var plays=result.Plays.Select(x=>new FollowUpPlay(x.Battle,x.Play,1,result.DamageBefore,result.DamageAfter)).ToList();
+        var plays=result.Plays.Select(x=>new FollowUpPlay(x.Battle,x.Play,1,result.DamageBefore,result.DamageAfter,card.UpgradeStats)).ToList();
         var indexed=FollowUpResult.Index(plays);
         var stats=FollowUpResult.Combine(indexed.Values);
         string key=$"smith:{overview}:{owner}:{floor}:{face.RunInstanceId}:{face.InstanceId}";
@@ -224,7 +240,8 @@ internal sealed partial class ContributionPage
         }
         string title=GameLabels.Floor(floor)+"  "+UtilityCardName(face,face.CardId,face.UpgradeLevel);
         var preview=new List<(string,string,string)>{PlayCount(stats.Plays,result.Complete)};
-        preview.AddRange(SettledMetrics(stats,later).Take(1));
+        var first=SettledMetrics(stats,later).FirstOrDefault();
+        if(first.Item1!=null)preview.Add((FollowIcon(first.Item1),first.Item2,first.Item3));
         if(plays.Count==0)
         {
             CardDetails.AddMetricBadges(ReportDetailRow.Aligned(host,title,RecordedCardArt(face,face.CardId)).Metrics,preview,later,owner);
@@ -233,7 +250,7 @@ internal sealed partial class ContributionPage
         var button=overlay.Section(host,key,title,body=>
         {
             if(!result.Complete && plays.Count>0)Text(body,ModText.Get("follow.partial"),true);
-            DrawSettledResults(body,stats,later,owner,skip:preview.Count>1?preview[1].Item1:"");
+            DrawSettledResults(body,stats,later,owner,skip:first.Item1??"");
             DrawSettledPlays(body,key,plays,owner,indexed);
         },false,sourceFolds,overlay.CardDetails.CardDetailSummary(0,preview,later,owner),RecordedCardArt(face,face.CardId),leadingToggle:true);
         button.Name="FollowUpSmith";

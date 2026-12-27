@@ -6,7 +6,6 @@ using System.Linq;
 using CombatStatistics.Core;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.Cards;
-using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 
@@ -33,6 +32,8 @@ public sealed partial class DeckView : IDisposable
         public CardStatsVo Summary = new([], null);
         public int? Turns => Summary.EligibleTurns;
         public DeckCardRow Row=>Stats.Row;
+        public (DeckCardSnapshot Face,int Count)? Generated;
+        public DeckCardSnapshot Snapshot=>Generated?.Face??Row;
         public required Control Tile;
         public required Control Face;
         public required Label Placeholder;
@@ -42,6 +43,7 @@ public sealed partial class DeckView : IDisposable
         public required Button Inspect;
         public Button? Award;
         public readonly (Button Button,Label Label)[] Metrics=new (Button,Label)[2];
+        public NativeCardFace? Native;
         public NCard? Card;
         public string Hint="";
         public GeneratedCardOrigins? Origins;
@@ -264,12 +266,14 @@ public sealed partial class DeckView : IDisposable
             var summary=CardStatsVo.From(stats,showRates && !incompleteRange?reports.CardTurns(range,playerId,[row]):null);
             // A saved face may only carry a group count. Layout copies share one
             // source, one comparison selection and one set of contribution badges.
-            int copies=merged || !row.CountKnown?1:Math.Max(1,row.Count);
+            var generated=stats.GeneratedCostVariants(merged);
+            int copies=generated?.Count??(merged || !row.CountKnown?1:Math.Max(1,row.Count));
             var individuals=copies>1 && row.Origin=="deck" && stats.PermanentDetails(playerId) is {ByCopy:true} details
                 ?details.Parts.Where(p=>!p.Row.FamilyOnly).Select(p=>p.Row).ToList():null;
             Cell? primary=null;
             for(int copy=0;copy<copies;copy++)
             {
+                var snapshot=generated?[copy].Face??row;
                 var slot=key with {Copy=copy};
                 if(!active.Add(slot))continue;
                 if(!cells.TryGetValue(slot,out var cell))
@@ -280,6 +284,9 @@ public sealed partial class DeckView : IDisposable
                         GeneratedByEnemy(row)?enemyGeneratedGrid:generatedGrid;
                     destination.AddChild(cell.Tile);
                 }
+                else if(row.ExternalModel && (cell.Snapshot.RecordedEnergyCost!=snapshot.RecordedEnergyCost ||
+                    !CardIdentity.SameFace(cell.Snapshot,snapshot)))Release(cell);
+                cell.Generated=generated?[copy];
                 cell.Group=primary;
                 cell.Copy=individuals?.Count==copies?individuals[copy]:null;
                 primary??=cell;
@@ -475,7 +482,7 @@ public sealed partial class DeckView : IDisposable
         var cell=new Cell{Stats=stats,Tile=tile,Face=face,Placeholder=placeholder,Portrait=portrait,
             Count=count,Origin=origin,Inspect=inspect};
         inspect.Pressed+=()=>{inspect.SetPressedNoSignal(false);SelectCell(cell,null);};
-        ReportInspection.BindCardInspection(inspect,tile,()=>cell.Card?.Model,()=>cell.Row);
+        ReportInspection.BindCardInspection(inspect,tile,()=>cell.Native,()=>cell.Snapshot);
         AddMetricButtons(cell);
         StyleCell(cell);
         tile.MoveChild(origin,-1);
@@ -492,23 +499,25 @@ public sealed partial class DeckView : IDisposable
             cell.Unavailable=false;
             cell.Language=language;
         }
-        string name=GameLabels.Name(row.CardId);
-        if(row.Name.Length>0 && (row.ExternalModel || name.Length==0 || row.CardId.EndsWith("."+name,StringComparison.Ordinal)))
-            name=row.Name;
-        else if(row.UpgradeLevel>0)name+=row.UpgradeLevel==1?"+":"+"+row.UpgradeLevel;
+        var face=cell.Snapshot;
+        string name=GameLabels.Name(face.CardId);
+        if(face.Name.Length>0 && (face.ExternalModel || name.Length==0 || face.CardId.EndsWith("."+name,StringComparison.Ordinal)))
+            name=face.Name;
+        else if(face.UpgradeLevel>0)name+=face.UpgradeLevel==1?"+":"+"+face.UpgradeLevel;
         cell.Title=cell.Card?.Model?.Title ?? name;
-        cell.Placeholder.Text=name+"\n"+TypeLabel(row.Type);
-        if(row.ExternalModel && row.DescriptionText.Length>0)
-            cell.Placeholder.Text+="\n\n"+StringHelper.StripBbCode(row.DescriptionText);
-        bool individual=!merged && row.CountKnown && row.Count>1;
-        bool shared=individual && cell.Group==null && range.Count>0 &&
+        cell.Placeholder.Text=name+"\n"+TypeLabel(face.Type);
+        if(face.ExternalModel && RoomPage.CardDescriptionText(face.DescriptionText) is {Length:>0} rules)
+            cell.Placeholder.Text+="\n\n"+rules;
+        bool individual=(!merged || cell.Generated!=null) && row.CountKnown && row.Count>1;
+        bool shared=!merged && individual && cell.Group==null && range.Count>0 &&
             (cell.Summary.Metrics.Count>0 || cell.Award!=null || row.Plays>0);
-        cell.Count.Text=shared?ModText.Get("deck.shared",row.Count):row.CountKnown?"×"+row.Count:"×?";
-        cell.Count.Visible=shared || !row.CountKnown || !individual && row.Count!=1;
+        int shown=cell.Generated?.Count??(individual?1:row.Count);
+        cell.Count.Text=shared?ModText.Get("deck.shared",row.Count):row.CountKnown?"×"+shown:"×?";
+        cell.Count.Visible=shared || !row.CountKnown || shown!=1;
         string floor=row.BattleId.Length>0 && range.FirstOrDefault(b=>b.Id==row.BattleId) is {} battle?GameLabels.Floor(battle.Floor):"";
         cell.Origin.Text=floor;
         cell.Origin.Visible=row.Origin=="generated" && range.Count>1 && floor.Length>0;
-        cell.Origins=GeneratedCardOrigins.For(row);
+        cell.Origins=GeneratedCardOrigins.For(row,cell.Generated?.Face);
         cell.Hint="";
         if(cell.Copy is {} copy)
         {
@@ -628,8 +637,9 @@ public sealed partial class DeckView : IDisposable
     {
         try
         {
-            var row=cell.Row;
-            cell.Card=NativeCardFace.FromRecord(cell.Face,row,cell.Language);
+            var row=cell.Snapshot;
+            cell.Native=NativeCardFace.Restore(row);
+            cell.Card=cell.Native?.Create(cell.Face);
             if(cell.Card==null){ShowArchivedFace(cell);return;}
             cell.Title=cell.Card.Model?.Title??row.Name;
             SetHint(cell);
@@ -647,7 +657,7 @@ public sealed partial class DeckView : IDisposable
     {
         cell.Unavailable=true;
         cell.Placeholder.Visible=true;
-        var image=GameLabels.ArchivedPortrait(cell.Row);
+        var image=MetricPresentation.RecordedCardArt(cell.Snapshot,cell.Snapshot.CardId);
         cell.Portrait.Texture=image;
         cell.Portrait.Visible=image!=null;
         cell.Placeholder.AnchorTop=image==null?0:.45f;
@@ -662,17 +672,18 @@ public sealed partial class DeckView : IDisposable
             ModText.Get("common.inspectCard"):"";
         if(cell.Origins is {} origins)
         {
-            origins.SetHint(cell.Inspect,action);
+            origins.SetHint(cell.Inspect,cell.Generated!=null?action+cell.Hint:action);
             return;
         }
-        string details=cell.Unavailable && cell.Row.DescriptionText.Length>0
-            ? "\n"+StringHelper.StripBbCode(cell.Row.DescriptionText) : "";
+        string details=cell.Unavailable && cell.Snapshot.DescriptionText.Length>0
+            ? "\n"+RoomPage.CardDescriptionText(cell.Snapshot.DescriptionText) : "";
         ReportHints.Set(cell.Inspect,(action+cell.Hint+details).Trim());
     }
 
     private static void Release(Cell cell)
     {
-        if(cell.Portrait.Visible)
+        cell.Native=null;
+        if(cell.Unavailable)
         {
             cell.Portrait.Texture=null;
             cell.Portrait.Visible=false;

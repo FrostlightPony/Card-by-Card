@@ -28,6 +28,8 @@ public class DeckCardSnapshot
     internal void UsePortrait(Task<string> capture) => pendingPortrait = capture;
     public string Type { get; set; } = "";
     public int UpgradeLevel { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int DisplayLevel { get; set; }
     public string NativeCardJson { get; set; } = "";
     public string VariantKey { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

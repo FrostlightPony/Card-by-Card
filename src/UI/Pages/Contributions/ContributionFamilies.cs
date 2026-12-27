@@ -79,7 +79,7 @@ internal sealed partial class ContributionPage
         return label;
     }
 
-    private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback)
+    private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback,bool selected)
     {
         if(item.SharedSources is {Count:>0} sources)
             return ModText.Get("origin.combinedHint")+"\n"+string.Join("\n",sources.Select(s=>
@@ -94,10 +94,24 @@ internal sealed partial class ContributionPage
             var players=battles.SelectMany(x=>x.Players).DistinctBy(p=>p.Id).ToList();
             lines.Add(ModText.Get(origin=="transfer"?"origin.by":"origin.from",RoomPage.RoomPlayerName(players,peer)));
         }
-        if(origin=="deck" && row.CountKnown && !row.IsFallback && row.Count>0)
-            lines.Add(ModText.Get("origin.endCount",row.Count));
         if(row.FamilyOnly)lines.Add(ModText.Get("origin.unassignedHint",DamageName(battles,item.Source.Id,row)));
-        if(origin=="deck" && row.Count==1 && row.FloorAddedToDeck is >0 and var acquired)
+        if(row.GenerationSource.Length>0)lines.Add(ModText.Get("origin.from",Display(battles,owner,row.GenerationSource)));
+        if(row.Origin=="generated" && row.Count>0 && row.CountKnown)lines.Add(ModText.Get("origin.effects",row.Count));
+        if(!selected && row.Plays>0)lines.Add(ModText.Get("origin.plays",row.Plays));
+        if(row.ExternalModel && row.Played.Count>0)
+        {
+            var first=row.Played[0];
+            lines.Add(CardEventGroups.Join(BattleLabel(first.Battle),first.Play.Round>0?ModText.Get("damage.round",first.Play.Round):""));
+        }
+        return string.Join("\n",lines);
+    }
+
+    private void DrawCardSummary(VBoxContainer host,List<BattleReport> battles,ContributionSource item)
+    {
+        if(item.Card?.Row is not {} row || row.FamilyOnly)return;
+        string owner=item.Source.Owner;
+        var lines=new List<string>();
+        if(row.Origin=="deck" && row.Count==1 && row.FloorAddedToDeck is >0 and var acquired)
         {
             lines.Add(ModText.Get("origin.acquired",acquired));
             if(row.UpgradeLevel>0 && row.Played.Any(p=>p.Play.Card?.UpgradeLevel<row.UpgradeLevel))
@@ -110,24 +124,25 @@ internal sealed partial class ContributionPage
                     lines.Add(ModText.Get("origin.upgraded",upgrades[0].Floor));
             }
         }
-        if(row.GenerationSource.Length>0)lines.Add(ModText.Get("origin.from",Display(battles,owner,row.GenerationSource)));
-        if(row.Origin=="generated" && row.Count>0 && row.CountKnown)lines.Add(ModText.Get("origin.effects",row.Count));
-        if(row.Plays>0)lines.Add(ModText.Get("origin.plays",row.Plays));
-        if(row.Plays>0 && item.Dealt>0)lines.Add(AverageHint("eachDamage",item.Dealt,row.Plays));
-        decimal block=item.Block.Absorbed;
-        if(row.Plays>0 && block>0)lines.Add(AverageHint("eachBlock",block,row.Plays));
-        if(!overlay.rateRangeIncomplete && CardPerformance.HeldTurns([row]) is int turns)
+        if(lines.Count>0)Text(host,string.Join("    ",lines),true);
+        if(row.Plays>0)Result(ModText.Get("origin.plays",row.Plays),row.Plays,true);
+        if(!overlay.rateRangeIncomplete && CardPerformance.HeldTurns([row]) is int turns &&
+            (item.Dealt>0 || item.Block.Absorbed>0))
+            Result(ModText.Get(row.Count>1?"origin.copyTotal":"guide.turns")+"  "+turns,turns,false);
+
+        void Result(string title,int count,bool play)
         {
-            lines.Add(ModText.Get("origin.copyTurns",turns));
-            if(item.Dealt>0)lines.Add(AverageHint("heldDamage",item.Dealt,turns));
-            if(block>0)lines.Add(AverageHint("heldBlock",block,turns));
+            var line=new ReportDetailRow(host,title,null);
+            Add("damage",item.Dealt,play?"eachDamage":"heldDamage");
+            Add("blockAbsorbed",item.Block.Absorbed,play?"eachBlock":"heldBlock");
+            void Add(string kind,decimal total,string key)
+            {
+                if(total<=0)return;
+                string value=ModText.Get(play?"origin.perPlay":"origin.perTurn",N(total/count));
+                CardDetails.AddMetricBadges(line.Metrics,[(kind,MetricName(kind),value)],battles,owner,
+                    nodeName:"Average_"+key,configureHint:target=>ReportHints.Set(target,AverageHint(ModText.Get("origin."+key),total,count)));
+            }
         }
-        if(row.ExternalModel && row.Played.Count>0)
-        {
-            var first=row.Played[0];
-            lines.Add(CardEventGroups.Join(BattleLabel(first.Battle),first.Play.Round>0?ModText.Get("damage.round",first.Play.Round):""));
-        }
-        return lines.Count>0?string.Join("\n",lines):fallback;
     }
 
     private static string PlayedSourceName(List<BattleReport> battles,string owner,CardPerformance.PlayedSource source)
@@ -142,11 +157,11 @@ internal sealed partial class ContributionPage
 
     private static readonly string[] AverageSorts=["eachDamage","eachBlock","heldDamage","heldBlock"];
     internal static bool IsAverage(string key)=>AverageSorts.Contains(key);
-    private static string AverageHint(string key,decimal total,int count)
+    private static string AverageHint(string caption,decimal total,int count)
     {
         decimal result=total/count;
         bool exact=decimal.Round(total,2)==total && decimal.Round(result,2)==result;
-        return ModText.Get("origin.average",ModText.Get("origin."+key),N(total),count,exact?"=":"≈",N(result));
+        return ModText.Get("origin.average",caption,N(total),count,exact?"=":"≈",N(result));
     }
     private static string RankedMetric(string key)=>key switch
     {
@@ -176,10 +191,49 @@ internal sealed partial class ContributionPage
         return rows.GroupBy(r=>r.Card==null?(object)r:CardPerformance.Identity(r.Card.Row)).Select(g=>g.ToList());
     }
 
-    internal void DrawFamily(VBoxContainer parent,List<ContributionSource> group,List<BattleReport> battles,
-        ContributionSource? selected,Action<VBoxContainer,ContributionSource> draw,string context)
+    private static (string Origin,string Creator,string Source,int Upgrade) Branch(ContributionSource row)
     {
-        if(group.Count==1 && group[0].Card?.Row.FamilyOnly!=true){draw(parent,group[0]);return;}
+        var card=row.Card!.Row;
+        return (card.Origin,card.GeneratedCreator,card.GenerationSource,card.UpgradeLevel);
+    }
+
+    private static List<List<ContributionSource>> FamilyChildren(List<ContributionSource> group)
+    {
+        var children=group.Where(r=>!r.Card!.Row.FamilyOnly).OrderBy(r=>OriginOf(r)=="deck"?0:1)
+            .ThenBy(r=>r.Card!.Row.HistoricalOnly).ThenBy(r=>r.Card!.Row.UpgradeLevel)
+            .GroupBy(Branch).Select(g=>g.ToList()).ToList();
+        if(children.Count==1)children=children[0].Select(item=>new List<ContributionSource>{item}).ToList();
+        // Unassigned contributions stay selectable without being attributed to a copy.
+        foreach(var item in group.Where(r=>r.Card!.Row.FamilyOnly))children.Add([item]);
+        return children;
+    }
+
+    internal int? FamilyTurns(List<BattleReport> battles,List<ContributionSource> group,BattleReport? fight=null)
+    {
+        string owner=group[0].Source.Owner;
+        if(fight==null?overlay.rateRangeIncomplete:!fight.Players.Any(p=>p.Id==owner))return null;
+        return overlay.reports.CardTurns(fight==null?battles:[fight],owner,group.Select(r=>r.Card!.Row));
+    }
+
+    internal sealed record FamilyChoice(CardPerformance.Family Identity,(string,string,string,int)? Part)
+    {
+        internal static FamilyChoice For(ContributionSource row,bool nested=false)=>
+            new(CardPerformance.Identity(row.Card!.Row),nested?Branch(row):null);
+        internal bool Contains(ContributionSource row)=>row.Card is {} card &&
+            CardPerformance.Identity(card.Row)==Identity && (Part==null || !card.Row.FamilyOnly && Branch(row)==Part.Value);
+    }
+
+    internal FamilyChoice? selectedFamily;
+    private readonly SourceDetails.Selection familyDetailSelection=new();
+
+    private static ContributionSource CombinedSource(List<ContributionSource> members)
+    {
+        var effects=members.SelectMany(r=>r.Effects).ToList();
+        return new(members[0].Source,null,effects,OrbProjection.Totals(effects)){Family=members};
+    }
+
+    private string FamilyTitle(List<BattleReport> battles,List<ContributionSource> group)
+    {
         var first=group.MinBy(r=>r.Card!.Row.UpgradeLevel)!;
         var rows=group.Select(r=>r.Card!.Row).ToList();
         var face=first.Card!.Row;
@@ -193,28 +247,35 @@ internal sealed partial class ContributionPage
         }
         if(generated>0)title+="  "+ModText.Get(rows.All(r=>CardPerformance.Origin(r,first.Source.Owner)=="gift")
             ?"origin.gift":"origin.generated")+" ×"+generated;
+        return title;
+    }
+
+    internal void DrawFamily(VBoxContainer parent,List<ContributionSource> group,List<BattleReport> battles,
+        ContributionSource? selected,Action<VBoxContainer,ContributionSource> draw,string context)
+    {
+        if(group.Count==1 && group[0].Card?.Row.FamilyOnly!=true){draw(parent,group[0]);return;}
+        var first=group.MinBy(r=>r.Card!.Row.UpgradeLevel)!;
+        var face=first.Card!.Row;
+        string title=FamilyTitle(battles,group);
         var header=new VBoxContainer();
         bool rate=overlay.preferences.ShowTurnRates && !IsAverage(RankingKey(overlay.page));
-        int? turns=rate && !overlay.rateRangeIncomplete?overlay.reports.CardTurns(battles,first.Source.Owner,rows):null;
-        var entry=RankingRow(header,battles,first,overlay.page,false,rate,turns,family:group,familyTitle:title);
+        int? turns=rate?FamilyTurns(battles,group):null;
+        bool active=selected?.Family is {} current && current.Count==group.Count && current.Contains(first);
+        var entry=RankingRow(header,battles,first,overlay.page,active,rate,turns,
+            ()=>SelectContributionSource(first,family:group.Count>1?FamilyChoice.For(first,context!="root"):null),
+            family:group,familyTitle:title);
+        if(active && overlay.DeckLinks.revealDeckSource)overlay.DeckLinks.deckSourceButton=entry.Action;
         string fold=$"family:{context}:{overlay.page}:{first.Source.Owner}:{CardPerformance.Identity(face)}";
-        if(overlay.DeckLinks.revealDeckSource && group.Contains(selected!))contributionTypeFolds[fold]=true;
+        var target=selected?.Family?.FirstOrDefault()??selected;
+        if(overlay.DeckLinks.revealDeckSource && group.Contains(target!))contributionTypeFolds[fold]=true;
         overlay.Section(parent,fold,title,body=>
         {
-            var children=group.Where(r=>!r.Card!.Row.FamilyOnly).OrderBy(r=>OriginOf(r)=="deck"?0:1)
-                .ThenBy(r=>r.Card!.Row.HistoricalOnly).ThenBy(r=>r.Card!.Row.UpgradeLevel)
-                .GroupBy(r=>(r.Card!.Row.Origin,r.Card.Row.GeneratedCreator,r.Card.Row.GenerationSource,r.Card.Row.UpgradeLevel))
-                .Select(g=>(Key:g.Key.ToString(),Rows:g.ToList()))
-                .ToList();
-            // Keep each ambiguous result selectable, after all known copies and inside the same pager.
-            if(children.Count==1)
-                children=children[0].Rows.Select(item=>("",new List<ContributionSource>{item})).ToList();
-            foreach(var item in group.Where(r=>r.Card!.Row.FamilyOnly))children.Add(("",[item]));
-            ReportPages.Draw(body,children,children.FindIndex(g=>g.Rows.Contains(selected!)),(list,page)=>
+            var children=FamilyChildren(group);
+            ReportPages.Draw(body,children,children.FindIndex(g=>g.Contains(target!)),(list,page)=>
             {
-                foreach(var (key,items) in page)
+                foreach(var items in page)
                     if(items.Count==1)draw(list,items[0]);
-                    else DrawFamily(list,items,battles,selected,draw,fold+key);
+                    else DrawFamily(list,items,battles,selected,draw,fold+Branch(items[0]));
             });
         },defaultOpen:false,viewState:contributionTypeFolds,headerRight:header,headerAction:entry.Action,leadingToggle:true);
     }

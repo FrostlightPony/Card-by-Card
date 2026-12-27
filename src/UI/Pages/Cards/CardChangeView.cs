@@ -116,20 +116,21 @@ internal sealed partial class CardDetails
     }
 
     internal void DrawCardChangeRows(VBoxContainer host,BattleReport? battle,IEnumerable<CardChangeReport> changes,
-        Action<VBoxContainer,CardChangeReport>? drawOutcome=null,bool roundInHeader=false,bool groupedCards=false)
+        Action<VBoxContainer,CardChangeReport>? drawOutcome=null,bool roundInHeader=false,bool groupedCards=false,
+        List<string>? targetCopies=null)
     {
         string lastSource="";
         int lastRound=0;
         HFlowContainer? cards=null;
         foreach(var change in changes)
         {
-            if(!roundInHeader && change.PlayId.Length==0 && change.Round>0 && change.Round!=lastRound)
+            if(!roundInHeader && (targetCopies!=null || change.PlayId.Length==0) && change.Round>0 && change.Round!=lastRound)
             {
                 Text(host,GameLabels.Turn(change.Round),true);
                 cards=null;
             }
             lastRound=change.Round;
-            if(change.SourceCard is {ExternalModel:true} source && (lastSource.Length==0 || source.InstanceId!=lastSource))
+            if(targetCopies==null && change.SourceCard is {ExternalModel:true} source && (lastSource.Length==0 || source.InstanceId!=lastSource))
             {
                 var from=new HBoxContainer {Name="CardChangeSource"};
                 host.AddChild(from,true);
@@ -170,7 +171,15 @@ internal sealed partial class CardDetails
             host.AddChild(row,true);
             string title=UtilityCardName(face,face.CardId,face.UpgradeLevel);
             AddUtilityCardArt(row,face,face.CardId);
-            if(change.PlayerId!=change.RecipientId)title=(battle==null?change.RecipientId:CardEventGroups.Player(battle,change.RecipientId))+" · "+title;
+            if(targetCopies!=null && battle!=null)
+            {
+                string provider=!SourceIdentity.Known(change.Source)?ModText.Get("common.unknownSource"):
+                    change.Source.StartsWith("MONSTER.",StringComparison.Ordinal)?Name(change.Source):Display([battle],change.PlayerId,change.Source);
+                string sender=change.PlayerId.Length>0 && change.PlayerId!=change.RecipientId?CardEventGroups.Player(battle,change.PlayerId):"";
+                string copy=targetCopies.Count>1?ModText.Get("common.cardCopy",targetCopies.IndexOf(face.InstanceId)+1):"";
+                title=CardEventGroups.Join(title,copy,sender,provider);
+            }
+            else if(change.PlayerId!=change.RecipientId)title=(battle==null?change.RecipientId:CardEventGroups.Player(battle,change.RecipientId))+" · "+title;
             if(change.Metric is "playLimitTurn" or "playBlocked")
             {
                 string label=change.Metric=="playLimitTurn"?GameLabels.Turn(change.Round):
@@ -232,14 +241,15 @@ internal sealed partial class CardDetails
         if(source>=0)
         {
             var play=battle.Plays[source];
-            Text(host,ModText.Get("cardChanges.sourcePlay")+(source+1)+" · "+UtilityCardName(play.Card,play.CardId,play.UpgradeLevel),true);
+            Text(host,CardEventGroups.Join(ModText.Get("cardChanges.sourcePlay",source+1),
+                UtilityCardName(play.Card,play.CardId,play.UpgradeLevel)),true);
             return;
         }
         if(change.ReplayOrigins is not {Count:>1} origins)return;
         foreach(var origin in origins)
         {
             var at=origin.PlayId.Length>0?battle.Plays.FindIndex(p=>p.Id==origin.PlayId):-1;
-            string action=at>=0?ModText.Get("common.play")+(at+1):"";
+            string action=at>=0?ModText.Get("details.combatPlay",at+1):"";
             string name=at>=0 && battle.Plays[at] is {} played && played.CardId==origin.Source
                 ?UtilityCardName(played.Card,played.CardId,played.UpgradeLevel):Display([battle],origin.PlayerId,origin.Source);
             string stacks=origin.Amount>0?StackAmount(origin.Amount):"";

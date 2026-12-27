@@ -18,7 +18,11 @@ internal static partial class CardCapture
         {
             __state=null;
             if (__instance is not (DamageVar or BlockVar) || ____owner is not CardModel card ||
-                !CanRecordCardChange(card)) return;
+                ReferenceEquals(rebuilding,card))return;
+            // Even a reset outside a source scope must invalidate prior additions.
+            bool tracked=CardInstances.TryGetValue(card,out var id) &&
+                Growth.ContainsKey((id,__instance.Name));
+            if(!tracked && !LiveCard(card))return;
             if (card.DynamicVars.TryGetValue(__instance.Name,out var registered) && ReferenceEquals(registered,__instance))
                 __state=__instance.BaseValue;
         }
@@ -27,8 +31,25 @@ internal static partial class CardCapture
         {
             if (__state is not {} before || ____owner is not CardModel card || __instance.BaseValue==before) return;
             string metric=__instance is BlockVar ? "cardBlock" : "cardDamage";
-            Observe(()=>RecordCardChange(card,metric+(__instance.BaseValue>before?"Increase":"Decrease"),
-                before,__instance.BaseValue));
+            Observe(()=>
+            {
+                decimal after=__instance.BaseValue;
+                var source=EffectSource();
+                // A generated card can be configured after insertion. Only that instance
+                // belongs to the initial face, never older copies in the same pile.
+                if(AddingGenerated.Value?.Created.Contains(card)==true && DeckCapture.Generated(card) is {} creation &&
+                    (Owner(source)==null || EnemySource(source)))
+                {
+                    creation.Card=DeckCapture.SnapshotCard(card);
+                    creation.FinalCard=null;
+                    ModRuntime.Touch();
+                    return;
+                }
+                var change=LiveCard(card)?RecordCardChange(card,metric+(after>before?"Increase":"Decrease"),
+                    before,after,subject:__instance.Name,source:source):null;
+                TrackWrite(card,__instance,before,after,change);
+                if(change!=null && change.Origin=="generated")DeckCapture.SnapshotGenerated(card);
+            });
         }
     }
 

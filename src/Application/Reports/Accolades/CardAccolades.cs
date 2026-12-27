@@ -14,7 +14,7 @@ internal sealed partial class ReportAccolades
         readCards=true;
         var range=fights.Select(f=>f.Battle).ToList();
         var all=query.Contributions(range,owner,splitGeneratedBySource:true)
-            .Where(c=>!c.Row.IsFallback && c.Row.UpgradeLevel>=0).ToList();
+            .Where(c=>!c.Row.IsFallback && c.Row.UpgradeLevel>=0 && c.Row.GeneratedCreator!="enemy").ToList();
         if(all.Count==0)return;
         decimal damage=fights.Sum(f=>f.Damage);
         decimal assist=fights.Sum(f=>f.Scores[owner].Assist);

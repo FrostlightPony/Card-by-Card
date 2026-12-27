@@ -55,13 +55,14 @@ internal sealed class FollowUpReport
             _=>null
         };
         internal decimal Amount=>Facts.Sum(f=>f.Value);
-        internal IEnumerable<Fact> Select(BattleReport? battle,int? round)=>Facts.Where(f=>
-            (battle==null || battle==f.Target.Battle) && (round==null || round==f.Round));
+        internal IEnumerable<Fact> Select(BattleReport? battle,int? round,DoomTimeline? byApplication=null)=>Facts.Where(f=>
+            (battle==null || battle==f.Target.Battle) && (round==null || round==(
+                byApplication!=null && f.Evidence is {OutcomeHit:{} hit} e?byApplication.Turn(hit,e.OutcomeShare):f.Round)));
     }
 
     internal readonly List<Group> Groups=new();
     internal readonly List<Series> Metrics=new();
-    internal List<ContributionTrend.Sample> Samples()=>Metrics.SelectMany(m=>m.Facts.Select(f=>
+    internal List<ContributionTrend.Sample> Samples(IEnumerable<Series>? series=null)=>(series??Metrics).SelectMany(m=>m.Facts.Select(f=>
         new ContributionTrend.Sample(f.Target.Battle,f.Round,m.Key,f.Value))).ToList();
 
     internal static FollowUpReport Read(List<BattleReport> battles,UtilitySource source,DeckCardRow? row,
@@ -81,7 +82,7 @@ internal sealed class FollowUpReport
             var target=upgrades.Add(new(item.Battle,c.RecipientId,c.Card,item.Complete));
             target.Add(c.Round,"cardUpgraded",1);
             foreach(var play in item.Plays)
-                plays.TryAdd(new(item.Battle,play,1,item.DamageBefore,item.DamageAfter),target);
+                plays.TryAdd(new(item.Battle,play,1,item.DamageBefore,item.DamageAfter,c.UpgradeStats),target);
         }
         AttachResults(plays);
         report.Include(upgrades);

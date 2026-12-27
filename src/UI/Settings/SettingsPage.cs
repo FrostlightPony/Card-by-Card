@@ -60,6 +60,7 @@ internal sealed partial class SettingsPage(CombatReportOverlay overlay)
             HudWorkspace.AddOperation(help,"route.help.selectRange","keyboard_shift","mouse_left");
         });
         AddCategory("Transfer","transfer",overlay.Sharing.DrawTransferSettings);
+        AddCategory("Guide","book",DrawGuide);
 
         void AddCategory(string key,string icon,Action<VBoxContainer> draw)
         {
@@ -77,6 +78,19 @@ internal sealed partial class SettingsPage(CombatReportOverlay overlay)
             categories.AddChild(tab);
             if(selected)draw(pageBody);
         }
+    }
+
+    private void AddSettingsTab(Container row,string key,string text,Texture2D? icon,bool active,Action select)
+    {
+        var button=overlay.Navigation.ReportTab(key,text,()=>{select();overlay.refreshRequested=true;},
+            compact:true,persistent:false);
+        button.Icon=icon;
+        button.ExpandIcon=true;
+        button.AddThemeConstantOverride("icon_max_width",20);
+        float width=button.GetThemeFont("font").GetStringSize(text,fontSize:button.GetThemeFontSize("font_size")).X;
+        button.CustomMinimumSize=new Vector2(Mathf.Ceil(width)+(icon!=null?55:32),42);
+        button.SetPressedNoSignal(active);
+        row.AddChild(button);
     }
 
     private void DrawGeneralSettings(VBoxContainer parent)

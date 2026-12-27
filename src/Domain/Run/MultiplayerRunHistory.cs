@@ -14,6 +14,15 @@ internal static class MultiplayerRunHistory
             ? parts[0]+"-"+string.Join("-",parts.Skip(2)):null;
     }
 
+    // Only a pending attempt from the same lobby launch can use this shortcut.
+    // A later party can deliberately repeat the seed and the same opening moves.
+    internal static bool MatchesInterrupted(RunArchiveData archive,RunArchiveData live) =>
+        live.PartyCheckpoint is {Length:>0} && archive.PartyCheckpoint==live.PartyCheckpoint &&
+        archive.NativeResumeKey.Length==0 && archive.Outcome==RunOutcome.Unknown &&
+        archive.Battles.Any(b=>!b.Completed) &&
+        long.TryParse(archive.RunKey.Split('-')[1],out var local) && long.TryParse(live.RunKey.Split('-')[1],out var host) &&
+        Math.Abs(local-host)<=5;
+
     internal static bool Matches(RunArchiveData a,RunArchiveData b)
     {
         string? family=Family(a.RunKey);

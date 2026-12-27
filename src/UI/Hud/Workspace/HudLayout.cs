@@ -125,6 +125,8 @@ public sealed class HudLayout
             opt.Background=float.IsFinite(opt.Background)?Math.Clamp(opt.Background,0,1):1;
             // Earlier damage pickers controlled only the personal summary. These rankings showed the whole battle.
             if(ScopeVersion==0 && id is (HudWindow.Damage or HudWindow.Cards or HudWindow.Assists))opt.Round=0;
+            if(opt.Round==HudRanking.RunScope && !opt.Metric.SupportsRun())opt.Round=0;
+            if(opt.Round<HudRanking.RunScope)opt.Round=-1;
             opt.Count=Math.Clamp(opt.Count,1,999);
         }
         foreach(var group in Groups)

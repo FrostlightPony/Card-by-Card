@@ -97,6 +97,7 @@ public static partial class GameCapture
         state = next;
         Current = recorder.StartBattle();
         Current.Report.JoinedMidCombat=late;
+        Current.Report.TracksCardDamage=true;
         Current.Report.PotionCaptureVersion=1;
         Current.Report.ReplayCaptureVersion=1;
         Current.Report.RetentionCaptureVersion=1;
@@ -119,7 +120,7 @@ public static partial class GameCapture
         watchedHistory=CombatManager.Instance.History;
         watchedHistory.Changed+=OnHistoryChanged;
         RoundStateCapture.CaptureRoundState();
-        ModRuntime.Begin(Current, RunIdentity.SelectArchive(run), battleKey,run.Rng.StringSeed);
+        ModRuntime.BeginBattle(Current.Report,()=>RunIdentity.SelectArchive(run));
         RoomCapture.SyncRoute();
     });
 
@@ -179,8 +180,26 @@ public static partial class GameCapture
     private static void RegisterRelic(RelicModel relic)
     {
         ResourceCapture.RelicFlashed.Watch(relic);
-        Current!.SetRelic(PlayerId(relic.Owner), SourceId(relic), relic.Title.GetFormattedText());
+        var record=Current!.SetRelic(PlayerId(relic.Owner),SourceId(relic),relic.Title.GetFormattedText());
+        record.HeldTurns??=[];
+        if(recordingPlayerRound && Current.Report.TeamTurns is {Count:>0} turns && turns[^1].Last==observedPlayerRound)
+            TurnSpan.Include(record.HeldTurns,observedPlayerRound);
         ResourceCapture.WatchModel(relic);
+    }
+
+    // Record possession even when a relic never fires. Team turns stay the
+    // unit of time for non-card sources, including native extra turns.
+    private static void RecordHeldRelics()
+    {
+        if(Current?.Report.TeamTurns is not {Count:>0} turns || turns[^1].Last!=observedPlayerRound)return;
+        foreach(var player in Players)
+        {
+            var owner=Current.Report.Players.Find(p=>p.Id==PlayerId(player));
+            if(owner==null)continue;
+            var held=player.Relics.Select(SourceId).ToHashSet();
+            foreach(var relic in owner.Relics)
+                if(held.Contains(relic.ModelId))TurnSpan.Include(relic.HeldTurns??=[],observedPlayerRound);
+        }
     }
 
     private static void OnRelicObtained(RelicModel relic) => Observe(() =>
@@ -238,6 +257,7 @@ public static partial class GameCapture
             var extra=CombatManager.Instance.PlayersTakingExtraTurn;
             extraTurnPlayers=extra.Count>0?extra.ToHashSet():null;
             DeckCapture.RefreshTurnDefinitions();
+            RecordHeldRelics();
             ModRuntime.Touch();
         });
     }

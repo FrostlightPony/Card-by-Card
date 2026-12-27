@@ -197,6 +197,7 @@ internal sealed partial class ReportNavigation(CombatReportOverlay overlay)
 
     internal void SetPage(Page value)
     {
+        if(ContributionPage.IsContributionPage(value))overlay.Contribution.OpenSourceList();
         if(value==Page.Settings)
         {
             if(overlay.page==Page.Settings)overlay.page=overlay.Settings.beforeSettings;
@@ -281,6 +282,7 @@ internal sealed partial class ReportNavigation(CombatReportOverlay overlay)
     internal void InitializeEncounterHeader(HBoxContainer row)
     {
         row.AddChild(overlay.contextLabel);
+        ReportHints.WhenClipped(overlay.contextLabel);
         enemyHealth=ReportMetricBadge.Add(row,"EncounterHealth",UiTexture(OverviewPage.HeartIcon),"",18);
         encounterTurns=ReportMetricBadge.Add(row,"EncounterTurns",ReportIcons.Metric("rounds"),"",18);
         expandEnemies=ActionButton("",()=>
@@ -305,7 +307,7 @@ internal sealed partial class ReportNavigation(CombatReportOverlay overlay)
         expandEnemies.Visible=multiple && overlay.Overview.SplitOverview && !(overlay.page==Page.Overview && overlay.Overview.showBattleRewards);
         enemyHealth.GetParent<Control>().Visible=single && overlay.Overview.SplitOverview && !(overlay.page==Page.Overview && overlay.Overview.showBattleRewards);
         encounterTurns.GetParent<Control>().Visible=battle!=null && overlay.ReportWidth>=930;
-        if(battle==null){ReportHints.Set(overlay.contextLabel,overlay.contextLabel.Text);return;}
+        if(battle==null){ReportHints.Set(overlay.contextLabel,"");return;}
         string names=EnemyVitalsText.ForBattle(battle);
         if(single)
         {
@@ -320,6 +322,8 @@ internal sealed partial class ReportNavigation(CombatReportOverlay overlay)
             if(show)overlay.enemyContext.Text=names;
         }
         encounterTurns.Text=SnapshotMoment(battle);
-        ReportHints.Set(overlay.contextLabel,single?names:overlay.contextLabel.Text+"\n"+names);
+        bool visible=overlay.enemyContext.Visible || single && enemyHealth.GetParent<Control>().Visible &&
+            overlay.contextLabel.Text==EnemyVitalsText.Name(battle,battle.Enemies[0]);
+        ReportHints.Set(overlay.contextLabel,visible?"":names);
     }
 }

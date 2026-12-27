@@ -5,18 +5,23 @@ using System.Linq;
 namespace CombatStatistics.Charts;
 
 internal enum ChartKind { Line, Bars, Pie, Boxplot, Horizontal }
+internal sealed record ChartPart(string Key,string Label,decimal Amount);
 internal sealed record ChartPoint(string Key,string Label,decimal? Value,string Detail="",decimal? Comparison=null,int? Weight=null,
-    string Group="",string Caption="");
+    string Group="",string Caption="",IReadOnlyList<ChartPart>? Parts=null);
 internal sealed record ChartData(IReadOnlyList<ChartPoint> Points,string? ComparisonName=null,string Note="",bool Weighted=false,
-    bool Complete=true,string ValueSuffix="",bool ShowBarIcons=false)
+    bool Complete=true,string ValueSuffix="",bool ShowBarIcons=false,bool FitLabels=false,bool ComparisonLabels=false)
 {
     internal BoxSummary? Box(bool comparison)=>BoxSummary.From(Points.Select(p=>comparison?p.Comparison:p.Value));
     internal bool Grouped=>Points.Count>0 && Points[0].Group.Length>0;
     internal bool CanUsePie=>!Grouped && Complete && ComparisonName==null && Points.Any(p=>p.Value>0) && Points.All(p=>p.Value is >=0);
     internal ChartData ForDisplay(bool cumulative)
     {
+        // Positive stacks would overstate a total that includes a deduction.
+        if(Points.Any(p=>p.Parts?.Any(part=>part.Amount<0)==true))
+            return (this with {Points=Points.Select(p=>p with {Parts=null}).ToList()}).ForDisplay(cumulative);
         if(!Weighted && !cumulative)return this;
         decimal? sum=0,comparison=0;
+        var running=new Dictionary<string,decimal>();
         int? weight=0;
         return this with { Points=Points.Select(p=>
         {
@@ -31,7 +36,13 @@ internal sealed record ChartData(IReadOnlyList<ChartPoint> Points,string? Compar
             }
             decimal? divisor=Weighted?(cumulative?weight:p.Weight):1;
             if(divisor is not >0 || Weighted && p.Weight is not >0)return p with {Value=null,Comparison=null};
-            return p with {Value=(cumulative?sum:p.Value)/divisor,Comparison=(cumulative?comparison:p.Comparison)/divisor};
+            var parts=p.Parts?.Select(part=>
+            {
+                decimal value=part.Amount;
+                if(cumulative)running[part.Key]=value+=running.GetValueOrDefault(part.Key);
+                return part with {Amount=value/divisor.Value};
+            }).ToArray();
+            return p with {Value=(cumulative?sum:p.Value)/divisor,Comparison=(cumulative?comparison:p.Comparison)/divisor,Parts=parts};
         }).ToArray() };
     }
 }

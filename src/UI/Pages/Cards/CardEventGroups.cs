@@ -18,10 +18,9 @@ internal static class CardEventGroups
         int at=playId.Length==0?-1:battle.Plays.FindIndex(p=>p.Id==playId);
         if(at<0)return "";
         var play=battle.Plays[at];
-        string caption=compact?MetricPresentation.UtilityCardName(play.Card,play.CardId,play.UpgradeLevel)+" #"+(at+1):
-            ModText.Get("common.play")+(at+1);
-        if(!compact && (play.CardId!=card || play.PlayerId!=owner))
-            caption+=" "+MetricPresentation.UtilityCardName(play.Card,play.CardId,play.UpgradeLevel);
+        string caption=ModText.Get("details.combatPlay",at+1);
+        if(compact || play.CardId!=card || play.PlayerId!=owner)
+            caption=Join(MetricPresentation.UtilityCardName(play.Card,play.CardId,play.UpgradeLevel),caption);
         if(play.PlayerId!=owner && play.PlayerId.Length>0)caption+="  "+Player(battle,play.PlayerId);
         return caption;
     }

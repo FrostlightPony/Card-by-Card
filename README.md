@@ -1,16 +1,23 @@
 # Card by Card ｜ 谁是猪卡？
 
-《杀戮尖塔 2》的联机助手与单卡战报。战斗中可以查看队友的手牌、能量和实时伤害，战后可以逐层回看每张牌的表现和每位队员的贡献。
+在《杀戮尖塔 2》的「贡献分析」里对比卡牌和遗物的表现。联机时还能查看队友的手牌、能量和实时伤害。
 
 **[下载最新版 CombatStatistics.zip](https://github.com/FrostlightPony/Card-by-Card/releases/latest/download/CombatStatistics.zip)**　[Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3842924239)　[更新日志](https://github.com/FrostlightPony/Card-by-Card/releases/latest)　[English](#english)
 
 支持单人和联机。联机时只需自己安装，房主和客机都能用。战报保存在本地，支持简体中文、繁体中文和英文。
 
-## 战报里能看到什么？
+## 贡献分析
 
-- **单卡贡献**　「地狱之刃」生成的牌一共打了多少伤害？在「贡献分析」里展开生成牌明细，就能看到每张牌打出了几次、造成了多少伤害。
-- **团队配合**　队友用「痛击」挂了易伤，你的「打击」从 6 点打到 9 点。战报会记下你打出的 9 点实际伤害，也会标出其中有 3 点来自队友的助攻。
-- **整局复盘**　沿底部路线回看每层的战斗、选牌和购物记录。在「分幕对比」中，可以看出一张牌到了后期是打得更频繁，还是每次打出的伤害更高。
+卡牌和遗物排在同一张榜上。选择伤害、格挡、抽牌或能量，点左侧的卡牌或遗物，就能按战斗或回合查看趋势和明细。
+
+这局「地狱之刃+」生成的牌合计造成 **747** 点伤害。点开「水银沙漏」，能看到它整局打了 **357** 点，其中第 16 层就有 **78** 点。
+
+![卡牌和遗物的伤害排行，选中水银沙漏查看每场伤害](images/contributions.jpg)
+
+## 团队贡献与复盘
+
+- 队友用「痛击」施加易伤，让你的「打击」从 6 点打到 9 点。在「团队贡献」中可以看到队友帮你多打的 3 点伤害。
+- 沿底部路线回看每层的战斗、选牌和购物记录。在「分幕对比」里，能看出一张牌到了后期是打得更频繁，还是每次打出的伤害更高。
 
 ## 安装
 
@@ -34,9 +41,22 @@
 
 ## English
 
-**Card by Card** is a co-op HUD and combat tracker for *Slay the Spire 2*. See your teammates’ hands and resources in combat, then review damage, Block, draws and assists by card, player or floor. Reports stay on your computer. In co-op, only the player who wants to see the reports needs to install the mod.
+Compare cards and relics in **Contributions** for *Slay the Spire 2*. In co-op, see your teammates’ hands, Energy and live damage. Reports stay on your computer. Only the player viewing them needs the mod, whether hosting or joining. English, Simplified Chinese and Traditional Chinese are supported.
 
 **[Download CombatStatistics.zip](https://github.com/FrostlightPony/Card-by-Card/releases/latest/download/CombatStatistics.zip)** or [subscribe on Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3842924239). Requires game v0.111.1 or later. No other mods are required.
+
+### Contributions
+
+Cards and relics share the same rankings. Choose Damage, Block, Draw or Energy, then select a card or relic on the left to see trends and details by fight or turn.
+
+In the [example run](images/contributions.jpg), the cards created by Infernal Blade+ dealt **747** damage. Select Mercury Hourglass to see its **357** damage over the run, including **78** on floor 16 alone.
+
+### Team support and run review
+
+- A teammate's Bash applies Vulnerable, raising your Strike from 6 to 9 damage. Open Team support to see the 3 extra damage your teammate helped you deal.
+- Follow the route to revisit fights, card picks and purchases. Open Compare Acts to see whether you played a card more often or dealt more damage per play in later acts.
+
+### Installation and controls
 
 For manual installation, close the game and extract the `CombatStatistics` folder into the game’s `mods` directory. Check that `mods/CombatStatistics/CombatStatistics.dll` exists, then start the game and enable **Card by Card – Combat & Co-op Stats** in the Mods menu.
 

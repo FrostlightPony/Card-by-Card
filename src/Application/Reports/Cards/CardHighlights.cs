@@ -5,22 +5,22 @@ using CombatStatistics.Core;
 namespace CombatStatistics.Application.Reports;
 
 // The overview and the highlights must agree on which damage facts are already visible.
-internal static class LeadingDamage
+internal static class LeadingSources
 {
     internal const int Limit=4;
 
-    internal static List<(string Id,decimal Damage)> Read(IEnumerable<StatEntry> entries,string owner)
+    internal static List<(string Id,decimal Amount)> Read(IEnumerable<StatEntry> entries,string owner,string metric="damage")
     {
-        var damage=new Dictionary<string,decimal>();
+        var totals=new Dictionary<string,decimal>();
         foreach(var entry in entries)
         {
             if(entry.PlayerId!=owner)continue;
-            // Preserve first appearance as the tie breaker, even for non-damage entries.
-            damage.TryAdd(entry.Source,0);
-            if(entry.Metric=="damage" && entry.Amount>0)damage[entry.Source]+=entry.Amount;
+            // Preserve first appearance as the tie breaker, even for entries for another metric.
+            totals.TryAdd(entry.Source,0);
+            if(entry.Metric==metric && entry.Amount>0)totals[entry.Source]+=entry.Amount;
         }
-        return damage.Select(pair=>(Id:pair.Key,Damage:pair.Value))
-            .Where(e=>e.Damage>0).OrderByDescending(e=>e.Damage).ToList();
+        return totals.Select(pair=>(Id:pair.Key,Amount:pair.Value))
+            .Where(e=>e.Amount>0).OrderByDescending(e=>e.Amount).ToList();
     }
 }
 
@@ -98,7 +98,7 @@ internal sealed record CardHighlight(DeckContributions Card,string Metric,decima
                 case "energy":energy+=entry.Amount;break;
             }
         }
-        var visible=leaders.Take(LeadingDamage.Limit)
+        var visible=leaders.Take(LeadingSources.Limit)
             .Select(l=>(DeckProjection.CardSource(fight,owner,l.Id),l.Damage)).ToHashSet();
         var dealt=damage.GetValueOrDefault(owner);
         var defense=TeamProtection.For([fight],owner)?.Total??0;
@@ -141,8 +141,13 @@ internal sealed record CardHighlight(DeckContributions Card,string Metric,decima
                 linked+=result.Amount;
                 detail=detail==null || detail==kind?kind:Linked;
             }
-            foreach(var (key,value) in card.Triggered)
-                if(key.Item2.PlayerId!=owner && !EffectMetrics.IsDoom(key.Item2.Source))total-=value;
+            // A status hit may have several owners. Only remove the teammate's share.
+            foreach(var credit in card.Row.DamageCredits??[])
+            {
+                if(credit.Metric!="triggeredDamage")continue;
+                if(credit.Extra is {} trigger)total-=trigger.AllyDamage??credit.Amount;
+                else if(credit.Ally)total-=credit.Amount;
+            }
             if(Valid(linked,dealt))yield return new(card,Linked,linked,dealt,detail);
             if(Valid(total,dealt))yield return new(card,"damage",total,dealt,InRanking:visible.Contains((id,total)));
 

@@ -8,7 +8,7 @@ public sealed class DeckCardRow : DeckCardSnapshot
     {
         CardId=card.CardId, Name=card.Name, Type=card.Type, VariantKey=card.VariantKey,
         NameLanguage=card.NameLanguage, ExternalModel=card.ExternalModel, DescriptionText=card.DescriptionText,
-        RecordedEnergyCost=card.RecordedEnergyCost,
+        RecordedEnergyCost=card.RecordedEnergyCost,DisplayLevel=card.DisplayLevel,
         DefinitionId=card.DefinitionId, SourceMod=card.SourceMod, PortraitPath=card.PortraitPath,
         PortraitHash=card.PortraitHash, UpgradeLevel=card.UpgradeLevel, NativeCardJson=card.NativeCardJson,
         RunInstanceId=card.RunInstanceId, FloorAddedToDeck=card.FloorAddedToDeck
@@ -32,7 +32,8 @@ public sealed class DeckCardRow : DeckCardSnapshot
     internal CardIdentity.FaceKey? UpgradeFamily;
     public bool IsFallback { get; set; }
     public bool CountKnown { get; set; } = true;
-    internal readonly List<(BattleReport Battle,GeneratedCardReport Event,decimal Count)> CreationDetails=new();
+    internal readonly List<(BattleReport Battle,GeneratedCardReport Event,decimal Count,DeckCardSnapshot Face)> CreationDetails=new();
+    internal List<(BattleReport Battle,CardChangeReport Change)>? Modifications;
     public List<(BattleReport Battle,GeneratedCardReport Event)> GeneratedDetails { get; } = new();
     public List<(BattleReport Battle,ExhaustReport Event)> ExhaustDetails { get; } = new();
     public List<(BattleReport Battle,StatEntry Entry)> BlockDetails { get; } = new();

@@ -19,7 +19,7 @@ internal static class EffectMetrics
         "deckAdded","deckRemoved","rewardOffered","rewardClaimed","shopSaved","energySaved",
         "rewardReroll","rewardRerolled","cardFetched","cardDiscarded","drawReduced",
         "hpLossPreventedHits","hpLossLimitTurn","petIntercepted","petInterceptHits",
-        "starsSaved","freeTravel","drawBlocked","extraHit","extraX","combatCardAdded",
+        "starsSaved","freeTravel","drawBlocked","extraHit","extraTargets","extraTargetDamage","extraX","combatCardAdded",
         "goldBonus","goldDenied","retainedEnergy","potionGained","potionRefused",
         "relicGained","relicRemoved","relicMelted","petAdded","energyLost",
         "hpSetUp","hpSetDown","blockRemoved","eventOption","eventOptionUsed",
@@ -42,9 +42,9 @@ internal static class EffectMetrics
     // A payment belongs to a payer and may precede the play. Never infer it from a gain.
     private static readonly string[] DirectResults=["damage","blockGained","blockAbsorbed","draw","energy","stars",
         "bonus","damagePrevented","summon","petHeal","heal","generated","retrieve","exhaust"];
-    private static readonly string[] SupportKinds=["equivalentBlock","bonusDamage",TeamSupportEvent.ExtraHpLoss,
-        "enemyBlock","enemyHeal","prevented","heal","block","buff","energy","stars","summon",OrbChannels.Kind,
-        "draw","cardGiven","cardCreated","cardReplayed","cardAutoPlayed","legacyPrevented",..RuleMetrics];
+    private static readonly string[] SupportKinds=["bonusDamage","block","prevented","equivalentBlock","heal","draw",
+        "energy","stars","summon",OrbChannels.Kind,"buff","cardGiven","cardCreated","cardReplayed","cardAutoPlayed",
+        TeamSupportEvent.ExtraHpLoss,"enemyBlock","enemyHeal","legacyPrevented",..RuleMetrics];
 
     internal static bool IsGain(string metric)=>metric.Length>ResourceGain.Length && metric.StartsWith(ResourceGain,StringComparison.Ordinal);
     internal static bool IsDirectResult(string metric)=>IsGain(metric) || DirectResults.Contains(metric);

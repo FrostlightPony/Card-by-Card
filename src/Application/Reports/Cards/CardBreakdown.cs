@@ -15,9 +15,11 @@ internal sealed partial class CardBreakdown
     public decimal Own { get; private set; }
     public decimal Ally { get; private set; }
     public decimal Unsplit { get; private set; }
-    public decimal UnownedBonus {get;private set;}
+    internal Dictionary<string,decimal> UnownedEffects {get;}=new();
+    public decimal UnownedBonus=>UnownedEffects.Values.Sum();
     public Dictionary<BonusOrigin,decimal> Bonuses {get;}=new();
-    public decimal Base => Direct - Own - Ally - IndirectOwned - Unsplit - UnownedBonus;
+    internal decimal DirectDamage=>Direct-IndirectOwned;
+    public decimal Base => DirectDamage - Own - Ally - Unsplit - UnownedBonus;
     public decimal Triggered { get; private set; }
     public Dictionary<(string Owner,string Source),decimal> TriggeredSources { get; }=new();
     public Dictionary<TriggerOrigin,decimal> TriggerParts { get; }=new();
@@ -28,8 +30,24 @@ internal sealed partial class CardBreakdown
     public decimal Assist { get; private set; }
     public decimal Provided { get; private set; }
     internal Dictionary<string,decimal> OutcomeDamage {get;}=new();
-    internal decimal Total=>Direct+Triggered-Doom+OutcomeDamage.Values.Sum();
-    public decimal Width => Direct + Triggered + Provided + OutcomeDamage.Values.Sum();
+    internal decimal Total=>Direct+Triggered+OutcomeDamage.Values.Sum();
+    public decimal Width => Total+Provided;
+
+    internal static bool IsIndirect(HitReport hit,string id)=>hit.DamageOwners.Count>0 ||
+        EffectMetrics.IsDoom(hit.Source) || hit.Source!=id && AutonomousEffect(hit.Source);
+
+    internal void AddOutcomes(IEnumerable<UtilityEffect> outcomes)
+    {
+        foreach(var e in outcomes)
+        {
+            if(e.OutcomeHit is {} hit && EffectMetrics.IsDoom(hit.Source))
+            {
+                Triggered+=e.Amount;
+                AddTriggerPart(hit,e.Amount);
+            }
+            else OutcomeDamage[e.Metric]=OutcomeDamage.GetValueOrDefault(e.Metric)+e.Amount;
+        }
+    }
 
     public static string CardSource(BattleReport battle, string player, string source)
     {
@@ -46,7 +64,8 @@ internal sealed partial class CardBreakdown
             aggregate.Own += partial.Own;
             aggregate.Ally += partial.Ally;
             aggregate.Unsplit += partial.Unsplit;
-            aggregate.UnownedBonus += partial.UnownedBonus;
+            foreach(var (effect,amount) in partial.UnownedEffects)
+                aggregate.UnownedEffects[effect]=aggregate.UnownedEffects.GetValueOrDefault(effect)+amount;
             foreach(var (key,value) in partial.Bonuses)
                 aggregate.Bonuses[key]=aggregate.Bonuses.GetValueOrDefault(key)+value;
             aggregate.Triggered += partial.Triggered;
@@ -106,14 +125,7 @@ internal sealed partial class CardBreakdown
                 row.Unsplit+=amount;
                 continue;
             }
-            foreach(var c in hit.Contributions.Where(c=>c.Amount!=0))
-            {
-                if(c.PlayerId.Length==0){row.UnownedBonus+=c.Amount;continue;}
-                var key=new BonusOrigin(c.PlayerId,c.EffectSource.Length==0?c.Source:c.EffectSource,c.Source);
-                row.Bonuses[key]=row.Bonuses.GetValueOrDefault(key)+c.Amount;
-                if(c.PlayerId==player)row.Own+=c.Amount;
-                else row.Ally+=c.Amount;
-            }
+            row.AddModifiers(player,hit);
         }
         var payouts = StatusPayouts(hits).ToLookup(p => p.Origin);
         row.AddTriggers(sources, payouts, includedInDirect:true, separateParts);
@@ -129,10 +141,28 @@ internal sealed partial class CardBreakdown
         return row;
     }
 
-    private void AddTriggerPart(HitReport hit,decimal amount)
+    private void AddModifiers(string player,HitReport hit)
+    {
+        foreach(var c in hit.Contributions)
+        {
+            if(c.Amount==0)continue;
+            string effect=c.EffectSource.Length==0?c.Source:c.EffectSource;
+            if(c.PlayerId.Length==0)
+            {
+                UnownedEffects[effect]=UnownedEffects.GetValueOrDefault(effect)+c.Amount;
+                continue;
+            }
+            var key=new BonusOrigin(c.PlayerId,effect,c.Source);
+            Bonuses[key]=Bonuses.GetValueOrDefault(key)+c.Amount;
+            if(c.PlayerId==player)Own+=c.Amount;
+            else Ally+=c.Amount;
+        }
+    }
+
+    private void AddTriggerPart(HitReport hit,decimal amount,bool owned=false)
     {
         var key=(hit.PlayerId,hit.Source);
-        TriggeredSources[key]=TriggeredSources.GetValueOrDefault(key)+amount;
+        if(!owned)TriggeredSources[key]=TriggeredSources.GetValueOrDefault(key)+amount;
         bool doom=EffectMetrics.IsDoom(hit.Source);
         if(doom)Doom+=amount;
         var part=new TriggerOrigin(hit.PlayerId,hit.Source,doom);
@@ -148,7 +178,7 @@ internal sealed partial class CardBreakdown
         {
             if (hit.DamageOwners.Count == 0) continue;
             string effect = hit.Source;
-            if (effect is "DOOM" or "POWER.DOOM" or "POWER.DOOM_POWER") continue;
+            if (EffectMetrics.IsDoom(effect)) continue;
             if (effect == "POISON") effect = "POWER.POISON_POWER";
             foreach (var share in hit.DamageOwners)
             {

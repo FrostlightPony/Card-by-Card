@@ -38,8 +38,11 @@ internal static class ResourceCapture
         var method = AccessTools.Method(card.GetType(), "OnPlay", [typeof(PlayerChoiceContext),typeof(CardPlay)]);
         if (method!=null) method=Declaration(method);
         if (method != null && !method.IsAbstract && WatchedMethods.Add(method))
+        {
             Observe(() => ModelObservers.Patch(method, prefix: new HarmonyMethod(typeof(ResourceCapture),nameof(CardBegin)),
                 finalizer: new HarmonyMethod(typeof(ResourceCapture),nameof(CardReturn))));
+            Observe(()=>CardCapture.WatchDamageOperations(method));
+        }
         WatchModel(card);
     }
 
@@ -88,6 +91,10 @@ internal static class ResourceCapture
             var method=Declaration(reflected);
             RuleContributionCapture.WatchRule(method,model);
             var declaring = method.DeclaringType;
+            if(declaring==type && !method.IsSpecialName && !method.IsAbstract &&
+                (method.ReturnType==typeof(void) && method.GetParameters().Any(p=>p.ParameterType==typeof(decimal)) ||
+                 method.GetBaseDefinition().DeclaringType==typeof(AbstractModel) && typeof(Task).IsAssignableFrom(method.ReturnType)))
+                Observe(()=>CardCapture.WatchDamageOperations(method));
             // OnPlay has its own play identity. A drawn, exhausted or retained card can act before its first play.
             if (model is CardModel && (declaring==typeof(CardModel) ||
                 !(method.Name.StartsWith("After",StringComparison.Ordinal) || method.Name.StartsWith("Before",StringComparison.Ordinal) ||
