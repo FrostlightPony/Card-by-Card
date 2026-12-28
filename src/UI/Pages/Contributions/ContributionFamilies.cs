@@ -79,7 +79,7 @@ internal sealed partial class ContributionPage
         return label;
     }
 
-    private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback,bool selected)
+    private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback,bool showPlays=false)
     {
         if(item.SharedSources is {Count:>0} sources)
             return ModText.Get("origin.combinedHint")+"\n"+string.Join("\n",sources.Select(s=>
@@ -97,7 +97,7 @@ internal sealed partial class ContributionPage
         if(row.FamilyOnly)lines.Add(ModText.Get("origin.unassignedHint",DamageName(battles,item.Source.Id,row)));
         if(row.GenerationSource.Length>0)lines.Add(ModText.Get("origin.from",Display(battles,owner,row.GenerationSource)));
         if(row.Origin=="generated" && row.Count>0 && row.CountKnown)lines.Add(ModText.Get("origin.effects",row.Count));
-        if(!selected && row.Plays>0)lines.Add(ModText.Get("origin.plays",row.Plays));
+        if(showPlays && row.Plays>0)lines.Add(ModText.Get("origin.plays",row.Plays));
         if(row.ExternalModel && row.Played.Count>0)
         {
             var first=row.Played[0];

@@ -103,6 +103,14 @@ internal sealed class ReportSelectionRow
     internal Label AddTitle(string title,Texture2D? icon=null,string? subtitle=null,Vector2? iconSize=null,Control? badge=null,Control? belowTitle=null)
         =>AddTitle(Content,title,icon,subtitle,iconSize,badge,belowTitle);
 
+    internal static Label Subtitle(string text,int size=17)
+    {
+        var caption=new Label {Text=text,MouseFilter=Control.MouseFilterEnum.Ignore};
+        caption.AddThemeFontSizeOverride("font_size",size);
+        caption.AddThemeColorOverride("font_color",ReportPalette.Muted);
+        return caption;
+    }
+
     internal static Label AddTitle(Container host,string title,Texture2D? icon=null,string? subtitle=null,Vector2? iconSize=null,Control? badge=null,Control? belowTitle=null)
     {
         if(icon!=null)
@@ -133,13 +141,7 @@ internal sealed class ReportSelectionRow
             description.AddThemeConstantOverride("separation",0);
             titleHost.AddChild(description);
             description.AddChild(label);
-            if(subtitle!=null)
-            {
-                var caption=new Label {Text=subtitle,MouseFilter=Control.MouseFilterEnum.Ignore};
-                caption.AddThemeFontSizeOverride("font_size",17);
-                caption.AddThemeColorOverride("font_color",ReportPalette.Muted);
-                description.AddChild(caption);
-            }
+            if(subtitle!=null)description.AddChild(Subtitle(subtitle));
             if(belowTitle!=null)description.AddChild(belowTitle);
         }
         if(badge!=null)titleHost.AddChild(badge);

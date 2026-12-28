@@ -63,7 +63,7 @@ internal sealed partial class ContributionPage
                 OpenSourceList();
                 SelectContributionSource(member,family:branch?FamilyChoice.For(member,nested:true):null);
                 overlay.DeckLinks.revealDeckSource=true;
-            },hint:branch?null:SourceHint(battles,member,"",false));
+            },hint:branch?null:SourceHint(battles,member,"",showPlays:true));
             AddResult(row,items,rate?FamilyTurns(battles,items,fight):null);
         });
 

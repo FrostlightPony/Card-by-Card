@@ -39,8 +39,10 @@ internal sealed partial class ContributionPage
         return row;
     }
 
+    private static string PlayCountKey(decimal count)=>count==1?"follow.oneUse":"follow.uses";
+
     private static (string,string,string) PlayCount(decimal count,bool complete)=>
-        ("plays",ModText.Get("hud.plays"),!complete && count==0?ModText.Get("follow.unknown"):ModText.Get(count==1?"follow.oneUse":"follow.uses",N(count)));
+        ("plays",ModText.Get("hud.plays"),!complete && count==0?ModText.Get("follow.unknown"):ModText.Get(PlayCountKey(count),N(count)));
 
     private static IEnumerable<(string,string,string)> SettledMetrics(FollowUpResult result,List<BattleReport> battles)
     {
