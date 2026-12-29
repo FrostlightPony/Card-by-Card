@@ -155,7 +155,7 @@ internal sealed class PotionPage(CombatReportOverlay overlay)
                     c.Choice.SelectedIndex is {} i && i>=0 && i<c.Choice.Candidates.Count &&
                     c.Choice.Candidates[i].InstanceId.Length>0 && c.Choice.Candidates[i].InstanceId==e.Generated.InstanceId)).ToList();
                 var amounts=row.Details.GroupBy(e=>e.Metric).ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Amount));
-                var follow=FollowUpReport.Read(range,source,null,row.Details,amounts.GetValueOrDefault("cardRetained"));
+                var follow=FollowUpReport.Read(range,source,null,row.Details,amounts.GetValueOrDefault("cardRetained"),ModRuntime.Current);
                 overlay.Contribution.DrawFollowUp(body,range,new(source,null,row.Details,amounts),follow,false);
                 if(creations.Any(e=>e.Metric=="generated") && !follow.Groups.Any(g=>g.Kind=="created"))
                     overlay.Contribution.GeneratedDetails(body,creations,source);

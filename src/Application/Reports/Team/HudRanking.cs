@@ -57,7 +57,7 @@ internal static class HudRanking
         if(metric==HudMetric.Block && (battle.Rounds==null ||
             battle.Rounds.Any(r=>(scope==0 || scope==r.Number) && !r.TracksAbsorption)))known=false;
 
-        var assists=damage && (scope!=0 || metric==HudMetric.Assist)
+        var assists=damage && (scope!=0 || metric!=HudMetric.Damage)
             ?BattleAssists.ByTeammate(battle,scope,forDamageBar:false):null;
         var split=metric==HudMetric.Damage && battle.Players.Count>1?BattleAssists.ByTeammate(battle,scope):null;
         var shares=new Dictionary<(string Recipient,string Giver),decimal>();
@@ -85,18 +85,13 @@ internal static class HudRanking
             }
             var totals=metric is HudMetric.Block or HudMetric.Draw || damage && scope>0
                 ?RoundTotals.Read(battle,id,scope):null;
-            var parts=new Dictionary<string,decimal>();
             var score=scores.GetValueOrDefault(id);
             if(damage && scope!=0)
                 score=new(totals?.Damage??0,assists!.Where(x=>x.Key.Giver==id).Sum(x=>x.Value),
                     assists!.Where(x=>x.Key.Recipient==id).Sum(x=>x.Value));
-            var byPlayer=metric switch {HudMetric.Damage=>split,HudMetric.Assist=>assists,_=>shares};
-            if(byPlayer!=null)
-                foreach(var (pair,value) in byPlayer)
-                {
-                    if(metric.TeamOnly() && pair.Giver==id)parts[pair.Recipient]=value;
-                    if(!metric.TeamOnly() && pair.Recipient==id)parts[pair.Giver]=value;
-                }
+            var byPlayer=metric switch {HudMetric.Damage=>split,HudMetric.Assist or HudMetric.Contribution=>assists,_=>shares};
+            var parts=byPlayer==null?new Dictionary<string,decimal>():
+                BattleAssists.ForPlayer(byPlayer,id,metric is HudMetric.Assist or HudMetric.Contribution);
             decimal? valueForRow=metric switch
             {
                 HudMetric.Damage=>score.Dealt,HudMetric.Assist=>score.Assist,HudMetric.Contribution=>score.Contribution,

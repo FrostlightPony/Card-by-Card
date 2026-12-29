@@ -65,7 +65,7 @@ public sealed partial class DeckView
             button.AccessibilityName=Caption(kind,amount,true,showRates,cell.Turns);
             string name=kind=="damage"?ModText.Get("chart.totalDamage"):ReportLabels.MetricName(kind);
             string hint=showRates?CombatReportOverlay.RateBasis(name,kind,amount,cell.Turns,
-                generated:cell.Row.Origin=="generated"):name;
+                temporary:cell.Row.IsTemporary):name;
             if(cell.Generated!=null)hint+="\n"+ModText.Get("deck.shared",cell.Row.Count);
             ReportHints.Set(button,hint);
         }

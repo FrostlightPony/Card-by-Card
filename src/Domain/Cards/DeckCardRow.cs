@@ -11,10 +11,12 @@ public sealed class DeckCardRow : DeckCardSnapshot
         RecordedEnergyCost=card.RecordedEnergyCost,DisplayLevel=card.DisplayLevel,
         DefinitionId=card.DefinitionId, SourceMod=card.SourceMod, PortraitPath=card.PortraitPath,
         PortraitHash=card.PortraitHash, UpgradeLevel=card.UpgradeLevel, NativeCardJson=card.NativeCardJson,
-        RunInstanceId=card.RunInstanceId, FloorAddedToDeck=card.FloorAddedToDeck
+        RunInstanceId=card.RunInstanceId, FloorAddedToDeck=card.FloorAddedToDeck, ConsoleCommand=card.ConsoleCommand
     };
     public string BattleId { get; set; } = "";
     public string Origin { get; set; } = "";
+    internal bool IsTemporary=>Origin is "generated" or "combatTransform" or "combatAdded";
+    internal bool TracksTurns=>Origin=="deck" || IsTemporary;
     internal string GeneratedCreator { get; set; } = "";
     internal string GenerationSource { get; set; } = "";
     public int Count { get; set; }
@@ -46,8 +48,20 @@ public sealed class DeckCardRow : DeckCardSnapshot
     internal delegate DeckCardRow? SourceLookup(string source,string play,string instance,CardIdentity.FaceKey? variant);
     internal readonly Dictionary<BattleReport,SourceLookup> SourceIndices=new();
     internal readonly Dictionary<BattleReport,List<TurnSpan>> Turns=new();
-    internal HashSet<BattleReport>? MissingGeneratedTurns;
-    internal Dictionary<(BattleReport,GeneratedCardReport),int>? GeneratedCopyTurns;
+    // All played faces share one lifetime. Previous only records where this
+    // card came from. Its turns and results belong to the preceding instance.
+    internal sealed class TemporaryCopy(BattleReport battle,List<TurnSpan>? turns,int amount=1,
+        GeneratedCardReport? creation=null,CardChangeReport? change=null,TemporaryCopy? previous=null)
+    {
+        internal BattleReport Battle=>battle;
+        internal List<TurnSpan>? Turns {get;}=turns;
+        internal int? HeldTurns {get;}=turns==null?null:TurnSpan.Count(turns)*amount;
+        internal GeneratedCardReport? Creation=>creation;
+        internal CardChangeReport? Change=>change;
+        internal TemporaryCopy? Previous=>previous;
+        internal DeckCardSnapshot? Face=>creation?.Card??change?.Card;
+    }
+    internal HashSet<TemporaryCopy>? TemporaryCopies;
     internal bool TurnsUncertain;
     internal int CopyTurns;
     internal readonly List<(BattleReport Battle,CardPlayReport Play)> Played=[];

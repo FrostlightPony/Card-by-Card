@@ -44,8 +44,17 @@ internal static class CardEventGroups
     internal sealed record CardLine(BattleReport Battle,string PlayId,string Source,string SourceOwner,string Trigger,string TriggerOwner,
         string Group,string Id,int Level,DeckCardSnapshot? Face, decimal Amount,string Note);
 
+    internal static string CommandOrigin(string? pile)
+    {
+        string destination=pile=="Deck"?GameLabels.Deck:GameLabels.Pile(pile??"");
+        if(destination is "" or "—")return ModText.Get("origin.consoleFilter");
+        string key=pile is "Hand" or "Deck"?"origin.consoleToHandOrDeck":"origin.consoleTo";
+        return ModText.Get(key,GameLabels.English?destination.ToLowerInvariant():destination);
+    }
+
     internal static string GeneratorName(BattleReport battle,GeneratedCardReport generation)
     {
+        if(generation.Card?.FromConsole==true)return CommandOrigin(generation.ConsolePile);
         if(SourceIdentity.Known(generation.Source))
         {
             if(generation.Source.StartsWith("MONSTER.",StringComparison.OrdinalIgnoreCase) ||
@@ -63,6 +72,7 @@ internal static class CardEventGroups
 
     private static string GenerationNote(BattleReport battle,ExhaustReport item,string owner)
     {
+        if(item.Card?.FromConsole==true)return ModText.Get("origin.console");
         if(item.Origin!="generated")return "";
         if(SourceIdentity.Known(item.GeneratedBy))
         {

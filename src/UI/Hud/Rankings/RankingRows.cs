@@ -53,6 +53,7 @@ internal sealed partial class HudRankings
         var players=run?results.Select(r=>r.Player).ToList():battle.Players;
         if(force || players.Any(p=>!assistSeats.ContainsKey(p.Id)))
             IndexPlayerSeats(assistSeats,ModRuntime.History,battle);
+        var bars=new PlayerDamageBar(overlay,players,assistSeats);
         Color ColorOf(string player)=>ReportPalette.Player(assistSeats[player]);
         var peak=Math.Max(1,results.Max(r=>r.Amount)??0);
         bool rate=!run && overlay.preferences.ShowTurnRates && metric==HudMetric.Damage;
@@ -66,7 +67,7 @@ internal sealed partial class HudRankings
         foreach(var result in results)
         {
             var p=result.Player;
-            string name=MemberName(players,p,assistSeats[p.Id]);
+            string name=bars.Name(p);
             if(!pane.Players.TryGetValue(p.Id,out var row))
             {
                 string rowName=id switch
@@ -80,11 +81,12 @@ internal sealed partial class HudRankings
                 pane.Body.AddChild(root);
                 var title=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
                 root.AddChild(title);
-                var color=new ColorRect {Name="PlayerColor",CustomMinimumSize=new(4,17),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter};
+                var color=PlayerDamageBar.Marker(ColorOf(p.Id));
                 title.AddChild(color);
                 Button open=RankButton(id,()=>OpenMiniPlayer(pane.Battle,p.Id,
                     overlay.preferences.Hud.Panes[id].Round==HudRanking.RunScope));
                 open.Name="OpenPlayerOverview";
+                ReportHints.WhenClipped(open);
                 title.AddChild(open);
                 var amount=ReportMetricBadge.Add(title,id is HudWindow.Block or HudWindow.Draw?"MetricValue":"Amount",null,"",18);
                 var divider=HudText("/",16);
@@ -113,28 +115,32 @@ internal sealed partial class HudRankings
                 ReportMetricBadge.SetValue(row.Gained,gained,caption+" "+gained,
                     result.Gained.HasValue?caption:caption+"\n"+ModText.Get("compare.missing"));
             }
-            if(result.Score is {} score)
+            if(metric==HudMetric.Contribution && result.Score is {} score)hint.Add(OverviewPage.ContributionBasis(score));
+            if(rate && result.Amount is {} total)hint.Add(RateBasis(HudWorkspace.MetricTitle(metric),"damage",total,turns,team:true));
+            List<SegmentedBar.Segment> parts;
+            bool damage=metric is HudMetric.Damage or HudMetric.Contribution;
+            if(damage)
+                parts=bars.Segments(p.Id,metric==HudMetric.Contribution,result.Amount??0,result.Shares,result.Score??default,
+                    rate?amount=>RateText("damage",amount,turns):null);
+            else
             {
-                hint.AddRange(OverviewPage.ScoreLabels(score).Select(m=>m.Name+"  "+N(m.Value)));
-                hint.Add(OverviewPage.PersonalContributionName+"  "+N(score.Contribution));
-                if(rate)hint.Add(RateHint(turns,true));
-            }
-            var parts=new List<SegmentedBar.Segment>();
-            decimal rest=(result.Amount??0)-result.Shares.Values.Sum();
-            if(rest>0)parts.Add(new(ColorOf(p.Id),rest,Hint:name+"  "+N(rest)));
-            foreach(var other in players)
-            {
-                if(!result.Shares.TryGetValue(other.Id,out var share))continue;
-                string peer=MemberName(players,other,assistSeats[other.Id]);
-                string direction=metric.TeamOnly()?name+" → "+peer:peer+" → "+name;
-                string line=direction+"  "+N(share);
-                if(metric!=HudMetric.Protection)hint.Add(line);
-                parts.Add(new(ColorOf(other.Id),share,Icon:overlay.CharacterPortrait(other.CharacterId),Hint:direction,BadgeValue:N(share)));
+                parts=[];
+                decimal rest=(result.Amount??0)-result.Shares.Values.Sum();
+                if(rest>0)parts.Add(new(ColorOf(p.Id),rest,Hint:name+"  "+N(rest)));
+                foreach(var other in players)
+                {
+                    if(!result.Shares.TryGetValue(other.Id,out var share))continue;
+                    string peer=bars.Name(other);
+                    string direction=metric.TeamOnly()?name+" → "+peer:peer+" → "+name;
+                    if(metric!=HudMetric.Protection)hint.Add(direction+"  "+N(share));
+                    parts.Add(new(ColorOf(other.Id),share,Icon:overlay.CharacterPortrait(other.CharacterId),Hint:direction,BadgeValue:N(share)));
+                }
             }
             string titleText=block?HudWorkspace.MetricTitle(HudMetric.Absorbed):HudWorkspace.MetricTitle(metric);
             string details=string.Join("\n",hint);
-            ReportHints.Set(row.Open,details.Length==0?row.Open.AccessibilityName:details);
-            string tip=block && details.Length>0?titleText+"\n"+details:details.Length>0?details:titleText;
+            ReportHints.Set(row.Open,damage?"":details.Length==0?row.Open.AccessibilityName:details);
+            string tip=details;
+            if(!damage && (block || details.Length==0))tip=(titleText+"\n"+details).TrimEnd();
             ReportMetricBadge.SetValue(row.Amount,value,titleText+" "+value,tip);
             row.MeterHost.Visible=result.Amount.HasValue;
             var bar=row.MeterHost.GetChild<VBoxContainer>(0);

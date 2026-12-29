@@ -91,18 +91,30 @@ internal sealed partial class ContributionPage
     }
 
     private void DrawRankBar(VBoxContainer host,List<BattleReport> battles,ContributionSource source,
-        string key,decimal total,decimal peak,bool rate,int? turns,bool selected)
+        string key,decimal total,decimal peak,bool rate,int? turns,bool selected,int? denominator)
     {
+        if(RankedMetric(key)=="damage" && source.Results is {} results)
+        {
+            // Compare raw shares against the same denominator as the displayed rank.
+            int? divisor=IsAverage(key)?denominator:rate?turns:1;
+            if(divisor is not >0 || source.Dealt<=0)return;
+            string Value(decimal amount)=>IsAverage(key)?N(amount/divisor.Value):FormatContributionAmount(key,amount,rate,turns);
+            var segments=SourceDamageParts(battles,source,results,Value);
+            host.AddChild(SegmentedBar.Create(peak*divisor.Value,segments.Select(p=>new SegmentedBar.Segment(
+                p.Color,p.Amount,Icon:p.Icon,Hint:p.Hint,BadgeValue:p.Value,Shares:p.Shares))));
+            if(!SplitTrends && selected && overlay.page==Page.Damage && segments.Count>=2)
+                DrawDamageLegend(host,battles,segments);
+            return;
+        }
         if(ContributionSortValue(total,rate,turns) is not decimal width || width<=0)return;
         string Format(decimal amount)=>FormatContributionAmount(key,amount,rate,turns);
         var parts=key=="damage"?RankParts(battles,source,source.Damage,Format,turns):[];
         var fills=parts.Where(p=>p.Amount>0).ToList();
         if(fills.Count==0)
         {
-            string label=MetricName(key);
-            string hint=turns is >0?AverageHint(label,total,turns.Value):label+" "+Format(total);
             var color=key=="bonus"?ReportPalette.TriggerSource(key):ReportPalette.BaseDamage;
-            fills.Add(new("",color,total,UtilityMetricIcon(key,battles,source.Source.Owner),Format(total),hint,label));
+            host.AddChild(SegmentedBar.Create(peak,[new(color,width)]));
+            return;
         }
         decimal positive=fills.Sum(p=>p.Amount);
         host.AddChild(SegmentedBar.Create(peak,fills.Select(p=>new SegmentedBar.Segment(p.Color,
@@ -203,7 +215,7 @@ internal sealed partial class ContributionPage
             .Select((play,index)=>(Key:"play:"+play.Id,Number:index+1)).DistinctBy(play=>play.Key)
             .ToDictionary(play=>play.Key,play=>play.Number));
         var selectedChoices=details.Select(choices,selectedHit,index=>selectedHit=index,
-            choice=>playNumbers[choice.Battle].TryGetValue(choice.Play,out int number)?number:null);
+            choice=>playNumbers[choice.Battle].TryGetValue(choice.Play,out int number)?number:null,showPlays:focused?.Row.Plays!=0);
         if(selectedChoices.Count==0)return;
         // One settlement can contribute to several plays. Reunite its selected shares
         // for the All plays view without duplicating either its hit count or its shares.

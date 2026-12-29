@@ -12,7 +12,8 @@ namespace CombatStatistics.UI;
 
 internal sealed partial class ContributionPage
 {
-    private sealed record DamagePart(string Owner,Color Color,decimal Amount,Texture2D? Icon,string Value,string Hint,string Caption);
+    private sealed record DamagePart(string Owner,Color Color,decimal Amount,Texture2D? Icon,string Value,string? Hint,
+        string Caption,IReadOnlyList<ReportHints.Share>? Shares=null);
 
     private string DamageOwner(List<BattleReport> battles,string owner)=>owner==overlay.selectedPlayer?ModText.Get("damage.self"):
         battles.SelectMany(r=>r.Players).Where(p=>p.Id==owner).Select(PlayerLabel).LastOrDefault()??ModText.Get("damage.ally");
@@ -91,9 +92,10 @@ internal sealed partial class ContributionPage
                 }
                 var label=ReportMetricBadge.Add(cell,"DamageLegendMetric",part.Icon,part.Value,18);
                 label.AddThemeColorOverride("font_color",part.Color);
-                if(labeled && part.Hint==part.Caption+" "+part.Value)continue;
+                if(part.Hint==null || labeled && part.Hint==part.Caption+" "+part.Value)continue;
                 var badge=label.GetParent<Control>();
-                if(part.Icon!=null)ReportHints.SetMetric(badge,part.Hint,part.Icon,part.Value,part.Color);
+                if(part.Icon!=null && (captions || part.Shares!=null))
+                    ReportHints.SetMetric(badge,part.Hint,part.Icon,part.Value,part.Color,part.Shares);
                 else ReportHints.Set(badge,part.Hint);
             }
         }

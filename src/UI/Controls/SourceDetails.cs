@@ -51,7 +51,7 @@ internal sealed class SourceDetails
     }
 
     internal IReadOnlyList<Choice> Select(IReadOnlyList<Choice> choices,int selected,Action<int> select,
-        Func<Choice,int?>? recordedPlayNumber=null)
+        Func<Choice,int?>? recordedPlayNumber=null,bool showPlays=true)
     {
         if(choices.Count==0)return [];
         var active=choices.FirstOrDefault(c=>c.Index==selected)??choices[0];
@@ -145,12 +145,16 @@ internal sealed class SourceDetails
         var controls=new VBoxContainer();
         strip.AddNode(controls);
         controls.AddChild(turns);
-        int play=plays.FindIndex(p=>p.Key==selection.Play);
-        PlaySequence=ReportPages.Sequence("DetailPlays",play,plays.Count,
-            i=>PickPlay(i<0?null:plays[i].Key),ModText.Get("details.allPlays"));
-        if(play>=0 && (!selection.AllRounds || plays[play].Number!=play+1))
-            floor.Text+="    "+(plays[play].Number is int n?ModText.Get("damage.playNumber",n):ModText.Get("damage.unknownPlay"));
-        controls.AddChild(PlaySequence);
+        if(showPlays)
+        {
+            int play=plays.FindIndex(p=>p.Key==selection.Play);
+            PlaySequence=ReportPages.Sequence("DetailPlays",play,plays.Count,
+                i=>PickPlay(i<0?null:plays[i].Key),ModText.Get("details.allPlays"));
+            if(play>=0 && (!selection.AllRounds || plays[play].Number!=play+1))
+                floor.Text+="    "+(plays[play].Number is int n?ModText.Get("damage.playNumber",n):ModText.Get("damage.unknownPlay"));
+            controls.AddChild(PlaySequence);
+        }
+        else selection.Play=null;
 
         var result=battleChoices.Where(c=>MatchesRound(c) && (selection.Play==null || c.Play==selection.Play)).ToList();
         if(result.Count==0)Content.AddChild(new Label {Text=ModText.Get("details.emptySelection")});

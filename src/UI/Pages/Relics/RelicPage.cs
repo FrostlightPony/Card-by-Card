@@ -142,7 +142,7 @@ internal sealed partial class RelicPage(CombatReportOverlay overlay)
                 var entries=focused==null?item.Related:Related(item.Id,focused);
                 var visible=focused==null?range:[focused];
                 var events=focused==null?effects:effects.Where(e=>e.Battle==focused).ToList();
-                overlay.Contribution.DrawFollowUp(details,visible,row,FollowUpReport.Read(visible,source,null,events,Sum(entries,"cardRetained")),false);
+                overlay.Contribution.DrawFollowUp(details,visible,row,FollowUpReport.Read(visible,source,null,events,Sum(entries,"cardRetained"),ModRuntime.Current),false);
                 DrawDetails(details,item.Id,entries,activeMetric,focused);
             }
             overlay.Contribution.DrawSourceTrend(body,range,row,roomEffects:visits,relicFocus:(metric,battle)=>
@@ -253,7 +253,7 @@ internal sealed partial class RelicPage(CombatReportOverlay overlay)
                     if(linked.Count==0)return;
                     var source=new UtilitySource(owner,grant.Subject);
                     var row=new ContributionPage.ContributionSource(source,null,linked,OrbProjection.Totals(linked));
-                    var follow=FollowUpReport.Read(scopeBattles,source,null,linked,0);
+                    var follow=FollowUpReport.Read(scopeBattles,source,null,linked,0,ModRuntime.Current);
                     overlay.Contribution.DrawFollowUp(host,scopeBattles,row,follow,false,grantKey:grant.Card.RunInstanceId);
                 });
                 overlay.Contribution.DrawDeckUpgrades(body,visit.Node.Floor,visit.Room,changes);

@@ -172,7 +172,7 @@ internal static class PermanentDeckIdentity
             if(identical==unchanged.Count)candidates=unchanged;
             else if(candidates.Count<copies.Count() || !(key.Floor>0) || candidates.Any(c=>!SameTemplate(c,face)))return null;
             var first=resolved[candidates[0]];
-            return candidates.All(c=>resolved[c].Departure==first.Departure &&
+            return candidates.All(c=>resolved[c].Departure==first.Departure && resolved[c].Face.FromConsole==face.FromConsole &&
                 CardIdentity.SameDefinition(first.Face,resolved[c].Face))?first with {Individual=false}:null;
         }
     }
@@ -206,7 +206,8 @@ internal static class PermanentDeckIdentity
                         continue;
                     }
                     var (match,certain)=next.Find(face,current,within,rebuilt);
-                    if(match!=null && (!exact || SameAcquisition(face,match) && SameTemplate(face,match)))
+                    if(match!=null && face.FromConsole==match.FromConsole &&
+                        (!exact || SameAcquisition(face,match) && SameTemplate(face,match)))
                     {
                         result[face]=result[match];
                         continue;

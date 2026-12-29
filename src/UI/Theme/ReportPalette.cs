@@ -65,6 +65,8 @@ internal static class ReportPalette
     public static Color LauncherBorder => Get("LauncherBorder");
     public static Color Ink => Get("Ink");
     public static Color Muted => Get("Muted");
+    internal static Color CardOrigin(bool special)=>ReportThemeCatalog.MetricInk(
+        Muted.Lerp(special?new Color("#49824f"):new Color("#416f99"),.72f),colors);
     public static Color Accent => Get("Accent");
     public static Color DialogTitleInk => Get("DialogTitleInk");
     public static Color DamageOutline => Get("DamageOutline");

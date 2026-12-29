@@ -6,6 +6,7 @@ internal static class GeneratedCardHistory
 {
     internal static string CreatorGroup(GeneratedCardReport card)
     {
+        if(card.Card?.FromConsole==true)return "console";
         // Older archives captured the effect ID but not the side of its owner.
         if(card.CreatedByEnemy || card.Source is "POWER.AEONGLASS_DOMINION_POWER" or
             "POWER.WITHERING_PRESENCE_POWER" or "POWER.AEONGLASS_DOMINION" or "POWER.WITHERING_PRESENCE")

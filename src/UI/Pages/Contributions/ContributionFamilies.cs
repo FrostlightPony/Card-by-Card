@@ -14,6 +14,23 @@ internal sealed partial class ContributionPage
 {
     private string contributionOrigin="all";
 
+    private CardPerformance.PlaySummary CardPlays(IEnumerable<ContributionSource> members)=>
+        CardPerformance.SummarizePlays(members.Select(m=>m.Card!.Row),overlay.rateRangeIncomplete,ModRuntime.Current);
+
+    private void DrawEmptyCardResult(VBoxContainer body,IEnumerable<ContributionSource> members)
+    {
+        var plays=CardPlays(members);
+        // DetailBody keeps the card heading outside the body. Only an unplayed card
+        // can use its acquisition or modification details in place of the empty state.
+        if(plays.Count==0 && body.GetChildren().OfType<Control>().Any(c=>c.Visible))return;
+        Text(body,ModText.Get(plays switch
+        {
+            {Count:0}=>"compare.notPlayed",
+            {Count:>0,EffectsKnown:true}=>"utility.noEffect",
+            _=>"compare.missing"
+        }),true);
+    }
+
     private static string OriginOf(ContributionSource item) => item.Card is {} card
         ? CardPerformance.Origin(card.Row,item.Source.Owner) : "other";
     private static string OriginFilter(ContributionSource item) => OriginOf(item) is "gift" or "transfer"?"team":OriginOf(item);
@@ -21,12 +38,13 @@ internal sealed partial class ContributionPage
     private List<ContributionSource> FilterSources(Container tabs,List<ContributionSource> all)
     {
         var available=all.Select(OriginFilter).ToHashSet();
-        if(!available.Contains(contributionOrigin) || available.Count<2 ||
+        bool showPicker=available.Count>1 || available.Contains("console");
+        if(!available.Contains(contributionOrigin) || !showPicker ||
             overlay.DeckLinks.deckSource!=null && all.Any(r=>r.Card==overlay.DeckLinks.deckSource && OriginFilter(r)!=contributionOrigin) ||
             contributionTarget!=null)contributionOrigin="all";
-        if(available.Count<2)return all;
-        var choices=new[]{"all","deck","created","team","other"}.Where(k=>k=="all" || available.Contains(k))
-            .Select(k=>(k,ModText.Get("origin."+k)));
+        if(!showPicker)return all;
+        var choices=new[]{"all","deck","created","combatTransform","combatAdded","team","console","other"}.Where(k=>k=="all" || available.Contains(k))
+            .Select(k=>(k,ModText.Get(k=="console"?"origin.consoleFilter":"origin."+k)));
         var picker=ContributionSortPicker("ContributionOrigin",contributionOrigin,choices,k=>
         {
             contributionOrigin=k;
@@ -49,34 +67,90 @@ internal sealed partial class ContributionPage
         _=>""
     };
 
-    private static string OriginCaption(DeckCardRow row,string owner)
+    private static string CaptionOrigin(DeckCardRow row,string owner)
     {
-        string origin=CardPerformance.Origin(row,owner);
-        string count=row.CountKnown && (row.Count>1 || row.Count==1 && row.Origin=="deck" && !row.IsFallback)?" ×"+row.Count:"";
-        return origin switch
+        if(!row.FromConsole && row.GeneratedCreator=="enemy")return "enemy";
+        return CardPerformance.Origin(row,owner);
+    }
+
+    private static string RankingOrigin(List<BattleReport> battles,DeckCardRow card,string owner,string origin,
+        out PlayerReport? teammate)
+    {
+        teammate=null;
+        if(origin is "gift" or "transfer")
         {
-            "deck"=>count,
-            "created"=>"  "+ModText.Get("origin.generated")+count,
-            "gift" or "transfer"=>"  "+ModText.Get("origin."+origin)+count,
-            _=>row.Origin=="generated"?"  "+GameLabels.CardsGenerated+count:count
-        };
+            string peer=CardPerformance.Peer(card,owner);
+            var players=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
+            teammate=players.Find(p=>p.Id==peer);
+            return teammate!=null?MemberName(players,teammate):ModText.Get("origin.team");
+        }
+        if(origin=="enemy")
+        {
+            // An enemy row may contain multiple monsters or powers.
+            var first=card.CreationDetails.FirstOrDefault();
+            if(first.Event!=null && SourceIdentity.Known(first.Event.Source) &&
+                card.CreationDetails.All(c=>c.Event.Source==first.Event.Source))
+                return CardEventGroups.GeneratorName(first.Battle,first.Event);
+            return ModText.Get("origin.enemy");
+        }
+        if(origin is "created" or "combatTransform" or "combatAdded" && card.GenerationSource.Length>0)
+        {
+            string peer=CardPerformance.Peer(card,owner);
+            if(peer.Length>0)teammate=battles.SelectMany(b=>b.Players).FirstOrDefault(p=>p.Id==peer);
+            string name=Display(battles,peer.Length>0?peer:owner,card.GenerationSource);
+            return origin=="created" && card.GenerationSource==card.CardId?OriginProvider(origin,name):name;
+        }
+        return origin=="other"?ModText.Get("common.unknownSource"):ModText.Get("origin."+origin);
+    }
+
+    private static Color OriginColor(string origin)=>ReportPalette.CardOrigin(origin is not ("deck" or "created"));
+
+    private static void AppendOrigin(ReportTitle title,string origin,int? count)
+    {
+        title.Append("  ");
+        title.Append(ModText.Get("origin."+origin),OriginColor(origin));
+        if(count>0)title.Append(" ×"+count);
     }
 
     internal string SourceCaption(List<BattleReport> battles,ContributionSource source,bool withBadges=false)
+        =>SourceTitle(battles,source,withBadges).Text;
+
+    private ReportTitle SourceTitle(List<BattleReport> battles,ContributionSource source,bool withBadges,bool showOrigin=true)
     {
-        string name=ContributionName(battles,source,withBadges);
-        if(source.Card?.Row is not {} row)return name;
-        string label=name+OriginCaption(row,source.Source.Owner);
+        var label=new ReportTitle(ContributionName(battles,source,withBadges));
+        if(source.Card?.Row is not {} row || row.FamilyOnly)return label;
+        string origin=CaptionOrigin(row,source.Source.Owner);
+        int? count=row.CountKnown && (row.Count>1 || row.Count==1 &&
+            (row.FromConsole || row.Origin=="deck" && !row.IsFallback || !showOrigin && row.IsTemporary))?row.Count:null;
+        if(!showOrigin || origin=="deck" || origin=="other" && row.Origin!="generated")
+        {
+            if(count>0)label.Append(" ×"+count);
+        }
+        else AppendOrigin(label,origin,count);
         if(row.ExternalModel && row.OriginalFace!=null && row.Played.Count>0)
         {
             var floors=row.Played.Select(x=>x.Battle.Floor).Distinct().ToList();
             if(floors.Count==1)
             {
-                label+="  "+RouteNavigation.FloorText(floors[0]);
-                if(row.Played.Count==1 && row.Played[0].Play.Round is int round)label+=" "+GameLabels.Turn(round);
+                label.Append("  "+RouteNavigation.FloorText(floors[0]));
+                if(row.Played.Count==1 && row.Played[0].Play.Round is int round)label.Append(" "+GameLabels.Turn(round));
             }
         }
         return label;
+    }
+
+    private static string OriginProvider(string origin,string name)=>ModText.Get(origin switch
+    {
+        "combatTransform"=>"origin.transformedBy",
+        "combatAdded"=>"origin.addedBy",
+        "transfer"=>"origin.by",
+        _=>"origin.from"
+    },name);
+
+    private static string ProviderName(List<BattleReport> battles,string owner,DeckCardRow row)
+    {
+        string peer=CardPerformance.Peer(row,owner);
+        return OriginProvider(row.Origin,Display(battles,peer.Length>0?peer:owner,row.GenerationSource));
     }
 
     private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback,bool showPlays=false)
@@ -92,11 +166,11 @@ internal sealed partial class ContributionPage
         if(peer.Length>0)
         {
             var players=battles.SelectMany(x=>x.Players).DistinctBy(p=>p.Id).ToList();
-            lines.Add(ModText.Get(origin=="transfer"?"origin.by":"origin.from",RoomPage.RoomPlayerName(players,peer)));
+            lines.Add(OriginProvider(origin,RoomPage.RoomPlayerName(players,peer)));
         }
         if(row.FamilyOnly)lines.Add(ModText.Get("origin.unassignedHint",DamageName(battles,item.Source.Id,row)));
-        if(row.GenerationSource.Length>0)lines.Add(ModText.Get("origin.from",Display(battles,owner,row.GenerationSource)));
-        if(row.Origin=="generated" && row.Count>0 && row.CountKnown)lines.Add(ModText.Get("origin.effects",row.Count));
+        if(row.GenerationSource.Length>0)lines.Add(ProviderName(battles,owner,row));
+        if(row.Origin=="generated" && !row.FromConsole && row.Count>0 && row.CountKnown)lines.Add(ModText.Get("origin.effects",row.Count));
         if(showPlays && row.Plays>0)lines.Add(ModText.Get("origin.plays",row.Plays));
         if(row.ExternalModel && row.Played.Count>0)
         {
@@ -149,9 +223,14 @@ internal sealed partial class ContributionPage
     {
         var card=source.Row;
         string name=UtilityCardName(card,card.CardId,card.UpgradeLevel);
+        if(card.FromConsole)
+        {
+            var title=new ReportTitle(name);
+            AppendOrigin(title,"console",card.CountKnown?card.Count:null);
+            return title.Text;
+        }
         if(card.Origin=="deck")return name+"  "+ModText.Get("origin.deck");
-        string label=card.GenerationSource.Length>0?ModText.Get("origin.from",Display(battles,owner,card.GenerationSource)):
-            ModText.Get("origin.generated");
+        string label=card.GenerationSource.Length>0?ProviderName(battles,owner,card):ModText.Get("origin."+card.Origin);
         return name+"  "+label+(source.Created>1?" ×"+N(source.Created):"");
     }
 
@@ -182,6 +261,11 @@ internal sealed partial class ContributionPage
         IReadOnlyList<ContributionSource> items,string key)
     {
         string metric=RankedMetric(key);
+        if(metric=="plays" && items.Count>0 && items[0].Card!=null)
+        {
+            int? count=CardPlays(items).Count;
+            return (count,0,count??0,null);
+        }
         decimal overlap=metric=="damage" && items.Count>1 && items[0].Results==null
             ?OrbProjection.Overlap(items.Select(i=>i.Card).OfType<DeckContributions>().ToList()):0;
         decimal total=items.Sum(i=>ContributionAmount(i,metric))-overlap;
@@ -243,22 +327,32 @@ internal sealed partial class ContributionPage
         return members[0].Results!=null?WithResults(combined,results,members[0].Credit):combined;
     }
 
-    private string FamilyTitle(List<BattleReport> battles,List<ContributionSource> group)
+    private ReportTitle FamilyTitle(List<BattleReport> battles,List<ContributionSource> group)
     {
         var first=group.MinBy(r=>r.Card!.Row.UpgradeLevel)!;
         var rows=group.Select(r=>r.Card!.Row).ToList();
         var face=first.Card!.Row;
-        string title=DamageName(battles,first.Source.Id,face);
-        int count=rows.Where(r=>r.Origin=="deck" && !r.IsFallback && r.CountKnown).Sum(r=>r.Count);
-        int generated=rows.Where(r=>r.Origin=="generated").Sum(r=>r.Count);
+        var title=new ReportTitle(DamageName(battles,first.Source.Id,face));
+        int count=rows.Where(r=>!r.FromConsole && r.Origin=="deck" && !r.IsFallback && r.CountKnown).Sum(r=>r.Count);
         if(count>0)
         {
-            if(rows.Any(r=>r.HistoricalOnly && !r.FamilyOnly || r.Origin=="observed"))title+="  "+ModText.Get("origin.deck");
-            title+="  ×"+count;
+            if(rows.Any(r=>r.HistoricalOnly && !r.FamilyOnly || r.Origin!="deck" || r.FromConsole))AppendOrigin(title,"deck",count);
+            else title.Append("  ×"+count);
         }
-        if(generated>0)title+="  "+ModText.Get(rows.All(r=>CardPerformance.Origin(r,first.Source.Owner)=="gift")
-            ?"origin.gift":"origin.generated")+" ×"+generated;
+        foreach(var copies in rows.Where(r=>!r.FamilyOnly && (r.FromConsole || r.IsTemporary || r.GeneratedCreator.StartsWith("transfer:")))
+            .GroupBy(r=>CaptionOrigin(r,first.Source.Owner)).OrderBy(g=>g.Key=="created"?0:g.Key=="console"?2:1))
+            AppendOrigin(title,copies.Key,copies.All(r=>r.CountKnown)?copies.Sum(r=>r.Count):null);
         return title;
+    }
+
+    // Keep the list and chart headings short. The detail heading breaks down the same total by origin.
+    private string FamilyHeading(List<BattleReport> battles,List<ContributionSource> group)
+    {
+        var first=group.MinBy(r=>r.Card!.Row.UpgradeLevel)!;
+        var copies=group.Select(r=>r.Card!.Row).Where(c=>!c.FamilyOnly && !c.HistoricalOnly).ToList();
+        int count=copies.Sum(c=>c.Count);
+        return DamageName(battles,first.Source.Id,first.Card!.Row)+
+            (count>0 && copies.All(c=>c.CountKnown && !c.IsFallback)?" ×"+count:"");
     }
 
     internal void DrawFamily(VBoxContainer parent,List<ContributionSource> group,List<BattleReport> battles,
@@ -267,7 +361,7 @@ internal sealed partial class ContributionPage
         if(group.Count==1 && group[0].Card?.Row.FamilyOnly!=true){draw(parent,group[0]);return;}
         var first=group.MinBy(r=>r.Card!.Row.UpgradeLevel)!;
         var face=first.Card!.Row;
-        string title=FamilyTitle(battles,group);
+        var title=FamilyTitle(battles,group);
         var header=new VBoxContainer();
         bool rate=overlay.preferences.ShowTurnRates && !IsAverage(RankingKey(overlay.page));
         int? turns=rate?FamilyTurns(battles,group):null;
@@ -285,7 +379,7 @@ internal sealed partial class ContributionPage
         string fold=$"family:{context}:{overlay.page}:{first.Source.Owner}:{CardPerformance.Identity(face)}";
         var target=selected?.Family?.FirstOrDefault()??selected;
         if(overlay.DeckLinks.revealDeckSource && group.Contains(target!))contributionTypeFolds[fold]=true;
-        overlay.Section(parent,fold,title,body=>
+        overlay.Section(parent,fold,title.Text,body=>
         {
             var children=FamilyChildren(group);
             ReportPages.Draw(body,children,children.FindIndex(g=>g.Contains(target!)),(list,page)=>

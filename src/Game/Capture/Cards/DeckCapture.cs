@@ -3,17 +3,23 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Tasks;
 using CombatStatistics.Core;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.DevConsole;
+using MegaCrit.Sts2.Core.DevConsole.ConsoleCommands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Saves.Runs;
 using static CombatStatistics.Game.GameCapture;
 
 namespace CombatStatistics.Game;
@@ -59,7 +65,10 @@ internal static class DeckCapture
     }
 
     private static readonly List<DeckObserver> DeckObservers = new();
-    internal sealed record RunCardIdentity(string Id);
+    internal sealed record RunCardIdentity(string Id)
+    {
+        internal string? ConsoleCommand { get; set; }
+    }
     private static readonly ConditionalWeakTable<object,RunCardIdentity> CaptureSessions = new();
     internal static readonly ConditionalWeakTable<CardModel,RunCardIdentity> RunCardIds = new();
     internal static readonly ConditionalWeakTable<CardModel,CardModel> TransformOriginals = new();
@@ -79,6 +88,91 @@ internal static class DeckCapture
         if(RunCardIds.TryGetValue(card,out var exact))return exact;
         var original=card.Pile?.Type==PileType.Deck ? card : card.DeckVersion??card;
         return RunCardIds.GetValue(original,NewIdentity);
+    }
+
+    // The native save preserves deck order but has no per-copy identifier. Only
+    // reattach slots to an exact checkpoint, never to a card with a similar name.
+    private static string Fingerprint(List<SerializableCard> cards)=>Convert.ToHexString(
+        SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(cards,JsonSerializationUtility.Options)));
+
+    internal static void SaveConsoleDeck(IRunState run,SerializableRun save)
+    {
+        List<ConsoleDeckCard>? slots=null;
+        foreach(var player in run.Players)
+        {
+            var cards=player.Deck.Cards;
+            string? fingerprint=null;
+            for(int i=0;i<cards.Count;i++)
+            {
+                if(!RunCardIds.TryGetValue(cards[i],out var id) || id.ConsoleCommand is not {} command)continue;
+                var deck=save.Players.FirstOrDefault(p=>p.NetId==player.NetId)?.Deck;
+                if(deck==null || deck.Count!=cards.Count)break;
+                fingerprint??=Fingerprint(deck);
+                (slots??=[]).Add(new(PlayerId(player),fingerprint,i,command));
+            }
+        }
+        if(slots!=null || ModRuntime.ConsoleDeck!=null)ModRuntime.SetConsoleDeck(slots);
+    }
+
+    internal static void RestoreConsoleDeck(IRunState run)
+    {
+        if(ModRuntime.ConsoleDeck is not {Count:>0} slots)return;
+        foreach(var player in run.Players)
+        {
+            var cards=player.Deck.Cards;
+            var owner=PlayerId(player);
+            string? fingerprint=null;
+            foreach(var entry in slots)
+            {
+                if(entry.PlayerId!=owner || entry.Slot<0 || entry.Slot>=cards.Count)continue;
+                fingerprint??=Fingerprint(cards.Select(c=>c.ToSerializable()).ToList());
+                if(fingerprint==entry.DeckFingerprint)Identity(cards[entry.Slot]).ConsoleCommand=entry.Command;
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(CardConsoleCmd),nameof(CardConsoleCmd.Process))]
+    private static class ConsoleAddition
+    {
+        private static void Postfix(string[] __1,CmdResult __result)
+        {
+            if(__result.success && __result.task is Task<CardPileAddResult> addition && __1.Length>0)
+                Record(addition,Current,"card "+string.Join(" ",__1.Take(2)));
+        }
+
+        private static async void Record(Task<CardPileAddResult> addition,BattleLedger? battle,string command)
+        {
+            CardPileAddResult result;
+            try { result=await addition; }
+            catch { return; }
+            if(!result.success || result.cardAdded is not {} card)return;
+            Observe(()=>
+            {
+                // Use the actual delivered instance, including any native replacement.
+                RunCardIds.GetValue(card,NewIdentity).ConsoleCommand=command;
+                if(result.targetPile==PileType.Deck)
+                {
+                    // ContentsChanged can have run before the command completed.
+                    foreach(var observer in DeckObservers)observer.Snapshot();
+                    return;
+                }
+                if(battle==null || battle!=Current || card.Owner is not {} player)return;
+                var delivery=Generated(card);
+                if(delivery==null)
+                {
+                    // Track the temporary card's lifetime without crediting a player's generation metric.
+                    var face=SnapshotCard(card);
+                    delivery=new GeneratedCardReport { RecipientId=PlayerId(player),CardId=Register(player,card),
+                        InstanceId=face.InstanceId,Card=face,Amount=1,Round=battle.CurrentRound };
+                    battle.Report.GeneratedCards.Add(delivery);
+                    WatchGenerated(card,delivery);
+                }
+                else if(delivery.Card!=null)delivery.Card.ConsoleCommand=command;
+                // The command can omit the default pile. Record the actual destination before later moves.
+                delivery.ConsolePile=result.targetPile.ToString();
+                ModRuntime.Touch();
+            });
+        }
     }
 
     // The game records a temporary replacement as CardGenerated before it notifies the
@@ -166,8 +260,9 @@ internal static class DeckCapture
 
     internal static DeckCardSnapshot SnapshotCard(CardModel card,string instanceId,bool captureArt=true)
     {
+        var identity=instanceId.Length>0 && card.RunState!=null?Identity(card):null;
         var face = new DeckCardSnapshot { CardId = card.Id.ToString(), InstanceId = instanceId,
-            RunInstanceId = instanceId.Length > 0 && card.RunState != null ? Identity(card).Id : "",
+            RunInstanceId = identity?.Id??"", ConsoleCommand=identity?.ConsoleCommand,
             FloorAddedToDeck = card.FloorAddedToDeck,
             NameLanguage = LocManager.Instance?.Language ?? "", ExternalModel = card.GetType().Assembly != typeof(CardModel).Assembly,
             Type = card.Type.ToString(), UpgradeLevel = card.CurrentUpgradeLevel };

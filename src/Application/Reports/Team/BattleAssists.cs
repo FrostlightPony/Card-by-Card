@@ -6,6 +6,18 @@ namespace CombatStatistics.Application.Reports;
 
 internal static class BattleAssists
 {
+    internal static Dictionary<string,decimal> ForPlayer(
+        IReadOnlyDictionary<(string Recipient,string Giver),decimal> shares,string id,bool outgoing)
+    {
+        var parts=new Dictionary<string,decimal>();
+        foreach(var (pair,value) in shares)
+        {
+            if((outgoing?pair.Giver:pair.Recipient)!=id || value<=0 || pair.Giver==pair.Recipient)continue;
+            parts[outgoing?pair.Recipient:pair.Giver]=value;
+        }
+        return parts;
+    }
+
     // Sources and recipients coexist on the hit. The team-support log describes the same
     // bonuses again and must not be added to the hit ledger.
     internal static Dictionary<(string Recipient,string Giver),decimal> ByTeammate(BattleReport battle,int round=0,bool forDamageBar=true)

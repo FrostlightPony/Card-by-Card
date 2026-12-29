@@ -232,7 +232,8 @@ internal sealed partial class ContributionPage
             tabs:trends!=null && follow==null && dimensions.Count>1,metricInSidebar:trends!=null,fitColumn:trends!=null,doom:doom);
         if(trends!=null)
         {
-            var heading=options.Count==1?options[0]:new ReportChart.Choice("",ContributionName(battles,source),
+            var heading=options.Count==1?options[0]:new ReportChart.Choice("",
+                source.Family is {} family?FamilyHeading(battles,family):ContributionName(battles,source),
                 source.Card==null?sourceIcon:RecordedCardArt(source.Card.Row,source.Source.Id));
             ReportChart.AddHeading(chart,"SourcePlot"+category,heading);
             chart.SizeFlagsVertical=Control.SizeFlags.ShrinkBegin;

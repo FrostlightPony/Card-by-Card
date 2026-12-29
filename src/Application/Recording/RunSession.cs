@@ -107,6 +107,7 @@ internal sealed class RunSession(IRunArchive archive)
     }
 
     internal bool SetRoute(List<RouteNodeReport> nodes) => archive.SetRoute(nodes);
+    internal void SetConsoleDeck(List<ConsoleDeckCard>? cards) => archive.SetConsoleDeck(cards);
     internal void SetOutcome(RunOutcome outcome,string runMode="",int? ascension=null) => archive.SetOutcome(outcome,runMode,ascension);
     internal void SaveActive() => archive.SaveActive();
 

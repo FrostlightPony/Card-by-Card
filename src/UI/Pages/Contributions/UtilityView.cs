@@ -114,7 +114,7 @@ internal sealed partial class ContributionPage
             if(!totals.TryGetValue(kind,out decimal amount) || amount==0)continue;
             string value=FormatContributionAmount(kind,amount,rate,turns);
             string name=UtilityMetricName(kind,battles,source);
-            string hint=rate?RateBasis(name,kind,amount,turns,team:card==null,generated:card?.Origin=="generated",relic:relic):name;
+            string hint=rate?RateBasis(name,kind,amount,turns,team:card==null,temporary:card?.IsTemporary==true,relic:relic):name;
             details.AddMetric(value,"Metric_"+MetricNodeKey(kind),UtilityMetricIcon(kind,battles,source.Owner,source.Id),
                 hint,"UtilityStats",
                 CardStatsVo.IsSelfDamage(kind)?ReportPalette.Harm:null);
@@ -135,7 +135,7 @@ internal sealed partial class ContributionPage
             .Select((key,index)=>new SourceDetails.Choice(key.Battle,
                 actionsByBattle.GetValueOrDefault(key)??DetailGroups.UtilityRound(key.Battle,key.Play,eventGroups.GetValueOrDefault(key)??[]),
                 key.Play.Length>0?"play:"+key.Play:"unknown:",index)).ToList();
-        var chosen=details.Select(choices,selectedUtilityDetail,index=>selectedUtilityDetail=index);
+        var chosen=details.Select(choices,selectedUtilityDetail,index=>selectedUtilityDetail=index,showPlays:card?.Plays!=0);
         if(choices.Count>0 && chosen.Count==0)return;
         var chosenPlays=chosen.Select(c=>(c.Battle,c.Play)).ToHashSet();
         bool Includes(BattleReport battle,string play)=>choices.Count==0 ||

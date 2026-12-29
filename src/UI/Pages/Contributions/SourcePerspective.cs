@@ -97,6 +97,49 @@ internal sealed partial class ContributionPage
                 null,ViewName(selected)+" "+N(selected?credit:actual),18,emphasized:selected==row.Credit);
     }
 
+    private List<DamagePart> SourceDamageParts(List<BattleReport> battles,ContributionSource row,SourceResults results,
+        Func<decimal,string> format)
+    {
+        var parts=new List<DamagePart>();
+        var source=row.Source;
+        List<PlayerReport>? players=null;
+        string title=Display(battles,source.Owner,source.Id);
+        foreach(var segment in results.DamageSegments(source,row.Credit))
+        {
+            bool same=segment.Id==source.Id;
+            var other=same?source:new UtilitySource(segment.Shares[0].Owner,segment.Id);
+            string caption=same?title:Display(battles,other.Owner,other.Id);
+            var color=ReportPalette.TriggerSource(segment.Id);
+            string value=format(segment.Amount);
+            bool whole=segment.Amount==row.Dealt;
+            if(whole && same && segment.Shares.Count==1 && segment.Shares[0].Owner==source.Owner)
+            {
+                parts.Add(new("",color,segment.Amount,null,value,null,caption));
+                continue;
+            }
+            var icon=same && row.Card!=null?RecordedCardArt(row.Card.Row,source.Id):UtilityArt(battles,other);
+            List<ReportHints.Share>? details=null;
+            foreach(var share in segment.Shares)
+            {
+                if(segment.Shares.Count==1 && share.Owner==source.Owner)break;
+                players??=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
+                var player=players.Find(p=>p.Id==share.Owner);
+                string name=player==null?ModText.Get("common.unknownSource"):MemberName(players,player);
+                if(segment.Shares.Count==1)caption=name+"  "+caption;
+                else (details??=[]).Add(new(name,overlay.CharacterPortrait(player?.CharacterId??""),format(share.Amount)));
+            }
+            string hint=same?caption:row.Credit?title+" → "+caption:caption+" → "+title;
+            if(!whole)hint+="  ("+N(100*segment.Amount/row.Dealt)+"%)";
+            if(icon==null)
+            {
+                hint+="  "+value;
+                if(details!=null)foreach(var item in details)hint+="\n"+item.Name+"  "+item.Amount;
+            }
+            parts.Add(new("",color,segment.Amount,icon,value,hint,caption,details));
+        }
+        return parts;
+    }
+
     private List<DamagePart> RankParts(List<BattleReport> battles,ContributionSource row,CardBreakdown? damage,
         Func<decimal,string> format,int? turns,BattleReport? battle=null,int? round=null)
     {

@@ -7,6 +7,9 @@ public class DeckCardSnapshot
 {
     public string InstanceId { get; set; } = "";
     public string RunInstanceId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConsoleCommand { get; set; }
+    internal bool FromConsole=>ConsoleCommand is {Length:>0};
     public int? FloorAddedToDeck { get; set; }
     public string CardId { get; set; } = "";
     public string Name { get; set; } = "";

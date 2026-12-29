@@ -254,6 +254,8 @@ public static class ModRuntime
     }
 
     internal static void SetPartyCheckpoint(string? checkpoint) => session.Data.PartyCheckpoint=checkpoint;
+    internal static IReadOnlyList<ConsoleDeckCard>? ConsoleDeck => session.Data.ConsoleDeck;
+    internal static void SetConsoleDeck(List<ConsoleDeckCard>? cards) => Guard(()=>session.SetConsoleDeck(cards));
 
     internal static void SetRoute(List<RouteNodeReport> route) =>
         Guard(() => { if (session.SetRoute(route)) { Revision++; RouteRevision++; } });

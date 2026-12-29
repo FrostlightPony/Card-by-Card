@@ -19,9 +19,27 @@ public static class DeckProjection
     public static string CardSource(BattleReport battle,string player,string source)
         => SourceIdentity.CardSource(battle,player,source);
 
+    // Replacement cards can keep the original run ID. Use the new combat ID,
+    // scoped to its recipient, for both the origin and the first eligible turn.
+    private static Dictionary<string,CardChangeReport> CombatOrigins(BattleReport battle,string player)
+    {
+        var origins=new Dictionary<string,CardChangeReport>();
+        var groups=battle.CardChanges.Where(c=>c.RecipientId==player && c.Card.InstanceId.Length>0 &&
+                c.Card.CardId.Length>0 && (c.IsCombatTransform || c.Metric=="combatCardAdded" && c.After>c.Before))
+            .GroupBy(c=>c.Card.InstanceId);
+        foreach(var group in groups)
+        {
+            var origin=group.FirstOrDefault(c=>c.IsCombatTransform)??group.First();
+            if(group.Any(c=>c.Metric==origin.Metric && (c.Round!=origin.Round || c.Card.CardId!=origin.Card.CardId ||
+                c.Source!=origin.Source || c.PlayerId!=origin.PlayerId || c.BeforeCard?.InstanceId!=origin.BeforeCard?.InstanceId)))continue;
+            origins.Add(group.Key,origin);
+        }
+        return origins;
+    }
+
     public static IReadOnlyList<DeckCardRow> For(IReadOnlyList<BattleReport> battles, string playerId,bool exactDefinitions=false,bool splitGeneratedByCreator=false,bool splitGeneratedBySource=false)
     {
-        var rows = new Dictionary<(string Origin,string Scope,string Source,string? Mod,CardIdentity.FaceKey Face), DeckCardRow>();
+        var rows = new Dictionary<(string Origin,string Scope,string Creator,string Source,string? Mod,CardIdentity.FaceKey Face), DeckCardRow>();
         var relevant = battles.Where(b => b.Players.Any(p => p.Id == playerId)).ToList();
         if(relevant.Count==0)return [];
         var permanent=PermanentDeckIdentity.Resolve(relevant.Select(b=>b.Players.First(p=>p.Id==playerId)).ToList(),exactDefinitions);
@@ -31,7 +49,6 @@ public static class DeckProjection
             bool last = ReferenceEquals(battle, relevant[^1]);
             var deckInstances = new Dictionary<string, DeckCardRow>();
             var createdInstances = new Dictionary<string, DeckCardRow>();
-            var createdFaces = new Dictionary<string,DeckCardSnapshot>();
             var transfers=splitGeneratedByCreator?TeamSupportHistory.Cards(battle)
                 .Where(e=>e.Kind=="cardGiven" && e.RecipientId==playerId && e.Card?.InstanceId.Length>0)
                 .ToLookup(e=>(e.Card!.InstanceId,e.Subject)):null;
@@ -70,10 +87,14 @@ public static class DeckProjection
             {
                 bool defined=exactDefinitions && card.ExternalModel;
                 string scope = origin == "deck" && historical ? "historical"+departure : "";
-                var key = (origin,creator.Length>0?creator:scope,source,card.SourceMod,defined?CardIdentity.Definition(card):CardIdentity.Face(card));
+                // Keep the physical pile for lifetime accounting and split console copies by provenance.
+                // A replacement may inherit the original's run-level console marker.
+                if(card.FromConsole && origin!="combatTransform")creator="console";
+                var key = (origin,scope,creator,source,card.SourceMod,defined?CardIdentity.Definition(card):CardIdentity.Face(card));
                 if (!rows.TryGetValue(key, out var row))
                 {
                     row=DeckCardRow.FromFace(card);
+                    if(origin=="combatTransform")row.ConsoleCommand=null;
                     row.Origin=origin;
                     row.LeftDeck=departure;
                     row.BattleId=origin=="deck"?"":scope;
@@ -123,54 +144,70 @@ public static class DeckProjection
             var plays=battle.Plays.Where(p=>p.PlayerId==playerId).ToList();
             var lastPlayedFaces=plays.Where(p=>p.InstanceId.Length>0 && p.Card!=null)
                 .GroupBy(p=>p.InstanceId).ToDictionary(g=>g.Key,g=>g.Last().Card!);
+            var arrivals=CombatOrigins(battle,playerId);
+            bool Replacement(string id)=>arrivals.GetValueOrDefault(id)?.IsCombatTransform==true;
             var generatedGroups=battle.GeneratedCards.Where(g=>(g.RecipientId.Length>0?g.RecipientId:g.PlayerId)==playerId)
+                .Where(g=>!Replacement(g.InstanceId.Length>0?g.InstanceId:g.Card?.InstanceId??""))
                 .GroupBy(GeneratedInstance);
-            var eligible=battle.GeneratedCards.Count>0?TurnRates.Player(battle,player):null;
-            var createdTurns=new Dictionary<string,(GeneratedCardReport Event,int? Start)>();
-            void GeneratedTurns(DeckCardRow row,GeneratedCardReport creation,int? start,int copies)
+            var eligible=battle.GeneratedCards.Count>0 || arrivals.Count>0?TurnRates.Player(battle,player):null;
+            var copies=new Dictionary<string,DeckCardRow.TemporaryCopy>();
+            List<TurnSpan>? TemporaryTurns(int? start)=>start is not >0?null:
+                eligible?.Where(t=>t.Last>=start.Value).Select(t=>new TurnSpan(Math.Max(start.Value,t.First),t.Last)).ToList();
+            void AddCopy(DeckCardRow row,DeckCardRow.TemporaryCopy copy)
             {
-                if(start is not >0 || eligible==null)
-                {
-                    (row.MissingGeneratedTurns??=[]).Add(battle);
-                    return;
-                }
-                row.GeneratedCopyTurns??=[];
-                if(row.GeneratedCopyTurns.ContainsKey((battle,creation)))return;
-                var turns=eligible.Where(t=>t.Last>=start.Value)
-                    .Select(t=>new TurnSpan(Math.Max(start.Value,t.First),t.Last)).ToList();
-                row.GeneratedCopyTurns.Add((battle,creation),TurnSpan.Count(turns)*copies);
-                AddTurns(row,turns);
+                if(!(row.TemporaryCopies??=[]).Add(copy))return;
+                row.ObserveOrigin(copy.Face);
+                if(copy.Turns!=null)AddTurns(row,copy.Turns);
             }
             foreach (var group in generatedGroups)
             {
                 var latest=group.Last();
                 var initial=latest.Card??new DeckCardSnapshot{CardId=latest.CardId};
                 string instance=latest.InstanceId.Length>0?latest.InstanceId:initial.InstanceId;
-                var card=latest.FinalCard ?? (initial.RunInstanceId.Length==0 ? lastPlayedFaces.GetValueOrDefault(instance) : null) ?? initial;
+                var final=latest.FinalCard;
+                if(final!=null && Replacement(final.InstanceId))final=null;
+                var card=final ?? (initial.RunInstanceId.Length==0 ? lastPlayedFaces.GetValueOrDefault(instance) : null) ?? initial;
                 var creation=group.LastOrDefault(g=>SourceIdentity.Known(g.Source))??latest;
                 string creator=splitGeneratedByCreator?GeneratedCardHistory.CreatorGroup(creation):"";
                 string source=splitGeneratedBySource && creator=="player:"+playerId
                     ?RelicProjection.Id(battle,playerId,creation.Source)??CardSource(battle,playerId,creation.Source):"";
                 var row=Row("generated",card,creator:creator,source:source);
-                row.ObserveOrigin(creation.Card);
                 decimal created=group.Max(g=>g.Amount);
                 row.Count+=(int)created;
                 row.CreationDetails.Add((battle,creation,created,card));
                 int? start=group.Where(g=>g.Round>0).Min(g=>g.Round);
-                GeneratedTurns(row,creation,start,(int)created);
+                var copy=new DeckCardRow.TemporaryCopy(battle,TemporaryTurns(start),(int)created,creation);
+                AddCopy(row,copy);
                 foreach(var generated in group)
                 {
                     string local=generated.InstanceId.Length>0?generated.InstanceId:generated.Card?.InstanceId??"";
-                    if(local.Length>0)createdTurns[local]=(creation,start);
+                    if(local.Length>0)copies[local]=copy;
                     if(generated.Card!=null)Bind(generated.Card,row,createdInstances);
-                    if(generated.InstanceId.Length>0)
-                    {
-                        createdInstances[generated.InstanceId]=row;
-                        if(creation.Card!=null)createdFaces[generated.InstanceId]=creation.Card;
-                    }
+                    if(generated.InstanceId.Length>0)createdInstances[generated.InstanceId]=row;
                     Remember(generated.CardId,row);
                 }
                 Bind(card,row,createdInstances);
+            }
+            foreach(var (instance,change) in arrivals)
+            {
+                // A normal generation or transfer may also be observed as a pile move.
+                if(!change.IsCombatTransform && (createdInstances.ContainsKey(instance) ||
+                    deckInstances.ContainsKey(instance) || transfers?[(instance,change.Card.CardId)].Any()==true))continue;
+                var card=lastPlayedFaces.GetValueOrDefault(instance)??change.Card;
+                if(card.CardId!=change.Card.CardId)continue;
+                string creator=splitGeneratedByCreator && change.PlayerId.Length>0?"player:"+change.PlayerId:"";
+                string source=splitGeneratedBySource && SourceIdentity.Known(change.Source)
+                    ?RelicProjection.Id(battle,change.PlayerId,change.Source)??CardSource(battle,change.PlayerId,change.Source):"";
+                var row=Row(change.IsCombatTransform?"combatTransform":"combatAdded",card,creator:creator,source:source);
+                row.Count++;
+                createdInstances[instance]=row;
+                var previous=change.BeforeCard is {} before && copies.TryGetValue(before.InstanceId,out var prior) &&
+                    prior.Face?.CardId==before.CardId?prior:null;
+                var copy=new DeckCardRow.TemporaryCopy(battle,TemporaryTurns(change.Round),change:change,previous:previous);
+                copies[instance]=copy;
+                AddCopy(row,copy);
+                RememberFace(change.Card,row);
+                Remember(card.CardId,row);
             }
             foreach (var play in plays)
             {
@@ -201,13 +238,8 @@ public static class DeckProjection
                     else if(card.ExternalModel && !CardIdentity.SameDefinition(card,row))
                         row=Row(row.Origin,card,creator:row.GeneratedCreator,source:row.GenerationSource);
                 }
-                if(row.Origin=="generated")
-                {
-                    row.ObserveOrigin(createdFaces.GetValueOrDefault(play.InstanceId));
-                    // A changed combat face may have its own contribution row.
-                    if(createdTurns.TryGetValue(play.InstanceId,out var original))
-                        GeneratedTurns(row,original.Event,original.Start,1);
-                }
+                // A changed combat face may have its own contribution row.
+                if(row.IsTemporary && copies.TryGetValue(play.InstanceId,out var original))AddCopy(row,original);
                 row.Played.Add((battle,play));
                 Remember(play.CardId,row);
                 if(play.Card!=null)RememberFace(play.Card,row);
@@ -414,7 +446,7 @@ public static class DeckProjection
 
     private static void GroupPermanentCards(List<DeckCardRow> rows)
     {
-        foreach(var model in rows.Where(r=>r.Origin=="deck").GroupBy(r=>(r.CardId,r.SourceMod,r.ExternalModel)))
+        foreach(var model in rows.Where(r=>r.Origin=="deck").GroupBy(r=>(r.CardId,r.SourceMod,r.ExternalModel,r.FromConsole)))
         {
             // A family can include several different terminal faces. Use the
             // earliest compatible grade, even if no copy retains it at range end.

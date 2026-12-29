@@ -631,6 +631,10 @@ public sealed partial class CombatReportOverlay
 
     internal static VBoxContainer DetailBody(Container host,string key,string name,Texture2D? icon,Control? badge=null,
         string? inspectId=null,DeckCardSnapshot? card=null,decimal? amount=null)
+        =>DetailBody(host,key,new ReportTitle(name),icon,badge,inspectId,card,amount);
+
+    internal static VBoxContainer DetailBody(Container host,string key,ReportTitle name,Texture2D? icon,Control? badge=null,
+        string? inspectId=null,DeckCardSnapshot? card=null,decimal? amount=null)
     {
         var title=new HBoxContainer {Name=key+"Heading"};
         title.AddThemeConstantOverride("separation",10);
@@ -738,6 +742,7 @@ public sealed partial class CombatReportOverlay
     }
 
     internal Color ReportPlayerColor(string id)=>ReportPalette.Player(reportSeats.GetValueOrDefault(id,-1));
+    internal PlayerDamageBar PlayerBars(List<PlayerReport> players)=>new(this,players,reportSeats);
 
     // Use the run's original order, even if a later encounter omits or reorders teammates.
     internal static void IndexPlayerSeats(Dictionary<string,int> seats,IReadOnlyList<BattleReport> battles,BattleReport? current=null)

@@ -30,12 +30,13 @@ internal sealed class UpgradeTransfers(BattleReport battle)
 internal static class UpgradeOutcomes
 {
     // Use the effects already resolved to this particular source row, including created cards and gifts.
-    internal static List<UpgradeUse> For(IEnumerable<UtilityEffect> effects)=>Read(effects
-        .Where(e=>e.Metric=="cardUpgraded" && e.Change!=null).Select(e=>(e.Battle,e.Change!)));
+    internal static List<UpgradeUse> For(IEnumerable<UtilityEffect> effects,BattleReport? current=null)=>Read(effects
+        .Where(e=>e.Metric=="cardUpgraded" && e.Change!=null).Select(e=>(e.Battle,e.Change!)),current);
 
     internal static List<UpgradeUse> In(BattleReport battle)=>Read(battle.CardChanges.Select(c=>(battle,c)));
 
-    private static List<UpgradeUse> Read(IEnumerable<(BattleReport Battle,CardChangeReport Change)> changesByBattle)
+    private static List<UpgradeUse> Read(IEnumerable<(BattleReport Battle,CardChangeReport Change)> changesByBattle,
+        BattleReport? current=null)
     {
         var result=new List<UpgradeUse>();
         foreach(var group in changesByBattle.Where(e=>e.Change.Metric=="cardUpgraded" && e.Change.After>e.Change.Before)
@@ -87,9 +88,8 @@ internal static class UpgradeOutcomes
                         holder=next;
                     }
                 }
-                // A confirmed use is already known during the fight. Only an unused
-                // card needs the end of combat to establish that it stayed unused.
-                complete&=battle.Completed || matched.Count>0;
+                // An interrupted archive can still prove that a card was used.
+                complete&=battle.Completed || ReferenceEquals(battle,current) || matched.Count>0;
                 if(battle.TracksCardDamage)
                 {
                     result.Add(new(battle,change,complete,matched,change.UpgradeDamage?.Before,change.UpgradeDamage?.After));

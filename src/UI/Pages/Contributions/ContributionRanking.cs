@@ -34,7 +34,7 @@ internal sealed partial class ContributionPage
         line.AddThemeConstantOverride("separation",0);
         if(plays is not {} count)
         {
-            line.AddChild(ReportSelectionRow.Subtitle(MetricName("plays")+"  —",size));
+            line.AddChild(ReportSelectionRow.Subtitle("—",size));
             return line;
         }
 
@@ -48,21 +48,52 @@ internal sealed partial class ContributionPage
         return line;
     }
 
+    private Control CardSubtitle(int? plays,bool byPlays,List<BattleReport> battles,DeckCardRow? face,string owner)
+    {
+        var count=PlaySubtitle(plays,byPlays);
+        if(face==null)return count;
+        string origin=CaptionOrigin(face,owner);
+        const int size=16, gap=4;
+        var caption=ReportSelectionRow.Subtitle(RankingOrigin(battles,face,owner,origin,out var teammate),size);
+        caption.Name="ContributionCardOrigin";
+        caption.AddThemeColorOverride("font_color",OriginColor(origin));
+        var line=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+        line.AddThemeConstantOverride("separation",12);
+        line.AddChild(count);
+        var source=line;
+        int available=142;
+        if(teammate!=null && overlay.CharacterPortrait(teammate.CharacterId) is {} portrait)
+        {
+            source=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+            source.AddThemeConstantOverride("separation",gap);
+            line.AddChild(source);
+            var icon=RoomPage.RoomImage("SourcePlayer",portrait,new(size,size));
+            icon.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
+            source.AddChild(icon);
+            available-=size+gap;
+        }
+        caption.CustomMinimumSize=new(Math.Min(available,caption.GetCombinedMinimumSize().X),0);
+        caption.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis;
+        source.AddChild(caption);
+        return line;
+    }
+
     // A family uses the same title, summary, emphasis and spacing as a single source.
     // Only a single source can link a badge directly to a detail page.
     private ReportSelectionRow RankingRow(VBoxContainer host,List<BattleReport> battles,ContributionSource row,
         Page mode,bool selected,bool rate,int? turns,Action? select=null,
-        List<ContributionSource>? family=null,string? familyTitle=null,string? partTitle=null,decimal peak=0)
+        List<ContributionSource>? family=null,ReportTitle? familyTitle=null,string? partTitle=null,decimal peak=0)
     {
         var source=row.Source;
         var face=row.Card?.Row;
         bool relic=family==null && face==null && IsRelicContribution(battles,source);
         bool ambiguous=family==null && face?.FamilyOnly==true;
-        string title=ambiguous?ModText.Get("origin.unassigned"):partTitle??familyTitle??SourceCaption(battles,row,withBadges:true);
+        var title=ambiguous?new ReportTitle(ModText.Get("origin.unassigned")):
+            partTitle!=null?new ReportTitle(partTitle):familyTitle??SourceTitle(battles,row,withBadges:true);
         bool highlighted=selected && (mode is Page.Contributions or Page.Damage || !overlay.DeckLinks.IsDeckUtility(source) || overlay.DeckLinks.deckSourceManualPick);
         if(partTitle==null && selected && row.Card is {} current && SelectedPart(current,source.Owner)!=current)highlighted=false;
         if(family==null)select??=()=>SelectContributionSource(row);
-        var entry=new ReportSelectionRow(title,false,highlighted,select,style:ReportNavigation.StyleRankingRow);
+        var entry=new ReportSelectionRow(title.Text,false,highlighted,select,style:ReportNavigation.StyleRankingRow);
         var pick=entry.Action;
         if(partTitle!=null || family!=null)entry.SetSelected(selected);
         else
@@ -100,12 +131,10 @@ internal sealed partial class ContributionPage
         int? recordedPlays=null;
         if(face!=null)
         {
-            int plays=family?.Sum(r=>r.Card!.Row.Plays)??face.Plays;
-            bool unknown=plays==0 && (overlay.rateRangeIncomplete || members.Any(r=>r.Card!.Row is
-                {FamilyOnly:true} or {IsFallback:true} or {SourceIndices.Count:0} ||
-                r.Card.Row.SourceIndices.Keys.Any(b=>b.JoinedMidCombat || b.Plays.Count==0)));
-            if(!unknown)recordedPlays=plays;
-            var count=PlaySubtitle(recordedPlays,key=="plays");
+            recordedPlays=CardPlays(members).Count;
+            bool singleOrigin=family==null || family.All(r=>!r.Card!.Row.FamilyOnly && Branch(r)==Branch(row));
+            var count=CardSubtitle(recordedPlays,key=="plays",battles,
+                singleOrigin && !ambiguous && partTitle==null?face:null,source.Owner);
             // In narrow columns the subtitle and right-aligned effects share the second line.
             if(stacked)summary.AddChild(count);
             else belowTitle=count;
@@ -114,21 +143,14 @@ internal sealed partial class ContributionPage
             SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,MouseFilter=Control.MouseFilterEnum.Ignore};
         summary.AddChild(caption);
         var badge=!ambiguous && partTitle==null && mode==Page.Contributions && family==null?overlay.Accolades.SourceBadge(row,select!):null;
-        if(family==null && face!=null && CardPerformance.Peer(face,source.Owner) is {Length:>0} giver &&
-            battles.SelectMany(b=>b.Players).FirstOrDefault(p=>p.Id==giver) is {} teammate &&
-            overlay.CharacterPortrait(teammate.CharacterId) is {} portrait)
-        {
-            var identity=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
-            identity.AddChild(RoomPage.RoomImage("SourcePlayer",portrait,new(24,24)));
-            if(badge!=null)identity.AddChild(badge);
-            badge=identity;
-        }
         if(family==null)badge=CardDetails.FaceBadges(face,battles,source.Owner,badge);
         var icon=ambiguous?ReportIcons.Metric("unknownCopy"):art;
-        var name=entry.AddTitle(title,icon,iconSize:new Vector2(56,42),badge:badge,belowTitle:belowTitle);
+        string heading=title.Text;
+        if(!ambiguous && face!=null && partTitle==null)
+            heading=family!=null?FamilyHeading(battles,family):SourceTitle(battles,row,withBadges:true,showOrigin:false).Text;
+        var name=entry.AddTitle(heading,icon,iconSize:new Vector2(56,42),badge:badge,belowTitle:belowTitle);
         if(!stacked)line.AddChild(summary);
         if(ambiguous)name.AddThemeColorOverride("font_color",ReportPalette.Muted);
-        else if(face?.Origin=="generated")name.AddThemeColorOverride("font_color",ReportPalette.InProgress);
         summary.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
         summary.AddThemeConstantOverride("separation",stacked?6:12);
         caption.AddThemeConstantOverride("h_separation",stacked?5:8);
@@ -192,7 +214,7 @@ internal sealed partial class ContributionPage
                 amount:UtilityProjection.EnchantmentAmount(battles,source),
                 versions:family?.Select(item=>item.Card!.Row));
         if(peak>0 && value is >0)
-            DrawRankBar(host,battles,family==null?row:CombinedSource(family),key,value.Value,peak,rate,turns,selected);
+            DrawRankBar(host,battles,family==null?row:CombinedSource(family),key,value.Value,peak,rate,turns,selected,denominator);
         return entry;
 
         void Add(Container parent,(string Kind,string Name,string Value) metric,bool emphasized)
@@ -214,7 +236,7 @@ internal sealed partial class ContributionPage
             };
             string? basis=rate && !average && total is {} raw
                 ?RateBasis(metric.Name.Split('\n')[0],metric.Kind,raw,turns,team:row.Card==null,
-                    generated:family?.Any(r=>r.Card?.Row.Origin=="generated")??face?.Origin=="generated",relic:relic):null;
+                    temporary:members.Any(r=>r.Card?.Row.IsTemporary==true),relic:relic):null;
             if(emphasized && average && denominator is >0)
                 basis=AverageHint(ModText.Get("origin."+key),rawTotal,denominator.Value)+"\n"+
                     ModText.Get(key.StartsWith("each",StringComparison.Ordinal)?"origin.plays":"origin.copyTurns",denominator.Value);

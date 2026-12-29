@@ -107,9 +107,9 @@ public sealed partial class CombatReportOverlay
     internal static string RateText(string metric,decimal value,int? turns) => turns is >0
         ?RateNumber(metric,value,turns)+" "+ModText.Get("rates.turn"):"—";
 
-    internal static string RateBasis(string name,string metric,decimal amount,int? turns,bool team=false,bool generated=false,bool relic=false) =>
+    internal static string RateBasis(string name,string metric,decimal amount,int? turns,bool team=false,bool temporary=false,bool relic=false) =>
         name+" "+UtilityAmount(metric,amount)+"\n"+RateHint(turns,team,relic)+
-        (generated && turns is >0?"\n"+ModText.Get("rates.generatedTurns"):"");
+        (temporary && turns is >0?"\n"+ModText.Get("rates.temporaryTurns"):"");
 
     internal static string RateHint(int? turns,bool team=false,bool relic=false) => turns switch
     {

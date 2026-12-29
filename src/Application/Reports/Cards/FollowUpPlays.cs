@@ -10,22 +10,28 @@ internal sealed record RetainedUse(BattleReport Battle,string RecipientId,DeckCa
 
 internal static class FollowUpPlays
 {
-    private static bool FullBattle(BattleReport battle)=>
-        battle.Completed && !battle.JoinedMidCombat && battle.Rounds?.Exists(r=>r.Partial)!=true;
+    // A live report describes the plays observed so far. An unfinished archive
+    // can have a missing tail, even when it has the same ID as the current fight.
+    internal static bool TrackedThroughNow(BattleReport battle,BattleReport? current)=>
+        (battle.Completed || ReferenceEquals(battle,current)) &&
+        !battle.JoinedMidCombat && battle.Rounds?.Exists(r=>r.Partial)!=true;
 
-    internal static bool ReplayComplete(BattleReport battle)=>battle.ReplayCaptureVersion>0 && FullBattle(battle);
+    internal static bool ReplayComplete(BattleReport battle,BattleReport? current=null)=>
+        battle.ReplayCaptureVersion>0 && TrackedThroughNow(battle,current);
 
-    internal static bool RetentionComplete(BattleReport battle)=>battle.RetentionCaptureVersion>0 && FullBattle(battle);
+    internal static bool RetentionComplete(BattleReport battle,BattleReport? current=null)=>
+        battle.RetentionCaptureVersion>0 && TrackedThroughNow(battle,current);
 
     // Credit counts held card-turns. Share apportions one interval's subsequent use;
     // holding a single card over three turns cannot credit three plays to its providers.
-    internal static List<RetainedUse> Retentions(IEnumerable<BattleReport> battles,string owner,string source,DeckCardRow? row=null)
+    internal static List<RetainedUse> Retentions(IEnumerable<BattleReport> battles,string owner,string source,DeckCardRow? row=null,
+        BattleReport? current=null)
     {
         var result=new List<RetainedUse>();
         foreach(var battle in battles.Distinct())
         {
             if(battle.Retentions is not {Count:>0} intervals)continue;
-            bool completeBattle=RetentionComplete(battle);
+            bool completeBattle=RetentionComplete(battle,current);
             var plays=battle.Plays.ToLookup(p=>(p.PlayerId,p.Id));
             var claimed=intervals.Where(r=>r.PlayId.Length>0).ToLookup(r=>(r.RecipientId,r.PlayId));
             for(int i=0;i<intervals.Count;i++)

@@ -299,6 +299,8 @@ public sealed class Contribution
 
 public sealed class GeneratedCardReport
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConsolePile { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool CreatedThroughForge { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -321,6 +323,10 @@ public sealed class GeneratedCardReport
 
 public sealed class CardChangeReport
 {
+    internal bool IsCombatTransform=>Metric=="cardTransformed" && Before!=After &&
+        RecipientId.Length>0 && Card.InstanceId.Length>0 && BeforeCard is {} before &&
+        before.InstanceId!=Card.InstanceId;
+
     internal static bool IsBaseValue(string metric)=>metric is "cardDamageIncrease" or "cardDamageDecrease"
         or "cardBlockIncrease" or "cardBlockDecrease";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]

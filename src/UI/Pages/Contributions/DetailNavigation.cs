@@ -129,7 +129,7 @@ internal sealed partial class ContributionPage
         if(overlay.DeckLinks.revealDeckSource)overlay.DeckLinks.deckSourceDetails=content;
         DrawCardSummary(content,battles,row);
         DrawResultPair(content,row);
-        var follow=FollowUpReport.Read(battles,row.Source,row.Card?.Row,row.Effects,row.Totals.GetValueOrDefault("cardRetained"));
+        var follow=FollowUpReport.Read(battles,row.Source,row.Card?.Row,row.Effects,row.Totals.GetValueOrDefault("cardRetained"),ModRuntime.Current);
         var delegated=follow.Metrics.Where(m=>m.SourceMetric is {} key && MetricPage(key)==Page.Utility &&
             (GeneratedOutcomes.OriginalMetric(key)!=null || row.Totals.GetValueOrDefault(key)==m.Amount)).Select(m=>m.SourceMetric!).ToHashSet();
         if(delegated.Contains("cardUpgraded") && UpgradeBasis(row) is {} basis)
@@ -192,6 +192,17 @@ internal sealed partial class ContributionPage
         }
         if(GeneratedCardOrigins.For(row.Card?.Row) is {} origins)
             DrawCreationSources(content,origins,row.Source.Owner);
+        else if(row.Card?.Row is {Origin:"combatTransform" or "combatAdded"} temporary)
+            DrawCombatOrigins(content,temporary,row.Source.Owner,battles);
+        else if(row.Card?.Row is {ConsoleCommand:{} command} consoleCard)
+            overlay.Section(content,"cardCommand",ModText.Get("origin.acquisition"),body=>
+            {
+                string hint=string.Join("\n",consoleCard.Visits.Select(v=>v.Face.ConsoleCommand).OfType<string>().Prepend(command).Distinct());
+                string title=CardEventGroups.CommandOrigin(consoleCard.Origin=="deck"?"Deck":null);
+                var line=new ReportDetailRow(body,title,null,hint:hint);
+                if(consoleCard.CountKnown && consoleCard.Count>0)
+                    CardDetails.AddMetricBadges(line.Metrics,[CommandCount(consoleCard.Count)],battles,row.Source.Owner);
+            },local:true);
         if(row.Card?.Row.Modifications is {Count:>0} changes)
             overlay.Section(content,"modifications:"+PlayDetailKey(row,Page.Utility),ModText.Get("cardChanges.title"),body=>
             {
@@ -288,7 +299,7 @@ internal sealed partial class ContributionPage
             if(own)
             {
                 string title=ModText.Get(category==Page.Damage && row.Source.Id.StartsWith("ORB.",StringComparison.Ordinal)
-                    ?"damage.hitDetails":"details.playBreakdown");
+                    ?"damage.hitDetails":row.Card?.Row.Plays==0?"details.effectBreakdown":"details.playBreakdown");
                 overlay.Section(body,key,title,raw,false,playDetailFolds).Name="SourceDetails"+category;
             }
             var credited=metric==BlockContribution.Total && active.Count>0
@@ -329,13 +340,65 @@ internal sealed partial class ContributionPage
             }
         }
         OtherResults();
-        if(!damage && row.Results?.Lines.Count is not >0 && utility.Count==0 && created.Count==0 && follow.Groups.Count==0 && row.Card?.Row.CreationDetails.Count is not >0)
-            Text(content,ModText.Get(row.Card?.Row.Plays==0?"utility.noCardResultsRecorded":"utility.noUtilityEffectsRecorded"),true);
+        if(!damage && row.Results?.Lines.Count is not >0 && row.Effects.Count==0 && follow.Groups.Count==0)
+        {
+            if(row.Card!=null)DrawEmptyCardResult(content,[row]);
+            else Text(content,ModText.Get("utility.noUtilityEffectsRecorded"),true);
+        }
+    }
+
+    private static (string,string,string) CommandCount(decimal value)=>("cards",ModText.Get("origin.consoleFilter"),"×"+N(value));
+
+    private void DrawCombatOrigins(VBoxContainer host,DeckCardRow row,string owner,List<BattleReport> battles)
+    {
+        var copies=row.TemporaryCopies?.Where(c=>c.Change!=null).ToList();
+        if(copies is not {Count:>0})return;
+        var first=copies[0].Change!;
+        bool known=row.GenerationSource.Length>0;
+        string title=known?ProviderName(battles,owner,row):ModText.Get("origin.acquisition");
+        var icon=known?UtilityArt(battles,new(first.PlayerId,row.GenerationSource)):null;
+        overlay.Section(host,"combatOrigin:"+row.Origin+":"+row.GenerationSource,title,body=>
+        {
+            ReportPages.Rows(body,copies,(list,copy)=>
+            {
+                var battle=copy.Battle;
+                var change=copy.Change!;
+                var before=change.BeforeCard;
+                string name=before==null?BattleLabel(battle):UtilityCardName(before,before.CardId,before.UpgradeLevel);
+                if(before!=null && battles.Count>1)name=CardEventGroups.Join(RouteNavigation.FloorText(battle.Floor),name);
+                var history=new List<string>();
+                for(var prior=copy.Previous;prior!=null;prior=prior.Previous)
+                {
+                    if(prior.Creation is {} created)
+                    {
+                        string provider=CardEventGroups.GeneratorName(battle,created);
+                        if(created.PlayerId!=owner && GeneratedCardHistory.CreatorGroup(created)=="player:"+created.PlayerId &&
+                            battle.Players.Find(p=>p.Id==created.PlayerId) is {} giver)
+                        {
+                            string peer=MemberName(battle.Players,giver);
+                            // The original card is already named on this line, including self-copying gifts.
+                            if(created.Source!=before?.CardId)peer=CardEventGroups.Join(peer,provider);
+                            history.Add(OriginProvider("created",peer));
+                        }
+                        else history.Add(ModText.Get("cardEvents.createdByFormat",provider));
+                    }
+                    else if(prior.Change is {} earlier && SourceIdentity.Known(earlier.Source))
+                        history.Add(OriginProvider(earlier.IsCombatTransform?"combatTransform":"combatAdded",
+                            Display([battle],earlier.PlayerId,earlier.Source)));
+                }
+                if(history.Count>0)name=CardEventGroups.Join(name,history[0]);
+                var line=new ReportDetailRow(list,name,before==null?null:RecordedCardArt(before,before.CardId),
+                    hint:history.Count>1?string.Join("\n",history):null);
+                string turn=change.Round>0?GameLabels.Turn(change.Round):ModText.Get("damage.unknownRound");
+                CardDetails.AddMetricBadges(line.Metrics,[("rounds",MetricName(change.Metric),turn)],[battle],owner,
+                    nodeName:"CombatOriginTurn");
+            });
+        },defaultOpen:copies.Count<=4,viewState:sourceFolds,headerIcon:icon,local:true).Name="CombatOrigin";
     }
 
     private void DrawCreationSources(VBoxContainer host,GeneratedCardOrigins origins,string owner)
     {
-        overlay.Section(host,"createdBy",ModText.Get("cardEvents.creationSources"),body=>
+        overlay.Section(host,"createdBy",ModText.Get(origins.FromConsole?"origin.acquisition":"cardEvents.creationSources"),body=>
         {
             bool expandable=origins.Sources.Any(source=>source.Fights.Count>1);
             foreach(var source in origins.Sources)
@@ -346,10 +409,12 @@ internal sealed partial class ContributionPage
                 string title=source.Name;
                 if(source.Owner!=owner && fights[0].Players.Any(p=>p.Id==source.Owner))
                     title=CardEventGroups.Join(CardEventGroups.Player(fights[0],source.Owner),title);
-                (string,string,string) Count(decimal value)=>("generated",MetricName("generated"),GameLabels.CardCount((int)value));
+                (string,string,string) Count(decimal value)=>origins.FromConsole?CommandCount(value):
+                    ("generated",MetricName("generated"),GameLabels.CardCount((int)value));
                 if(fights.Count==1)
                 {
                     var line=expandable?ReportDetailRow.Aligned(body,title,art):new ReportDetailRow(body,title,art);
+                    if(source.Commands.Length>0 && line.Caption!=null)ReportHints.Set(line.Caption,source.Commands);
                     CardDetails.AddMetricBadges(line.Metrics,[Count(source.Total)],fights,owner,nodeName:"GeneratedOriginCount");
                     continue;
                 }
@@ -363,6 +428,7 @@ internal sealed partial class ContributionPage
                 },defaultOpen:false,viewState:sourceFolds,headerIcon:art,leadingToggle:true,local:true,
                     headerRight:overlay.CardDetails.CardDetailSummary(0,[Count(source.Total)],fights,owner));
                 fold.Name="GeneratedOrigin";
+                if(source.Commands.Length>0)ReportHints.Set(fold,source.Commands);
                 fold.SetMeta("source",source.Id);
                 fold.SetMeta("owner",source.Owner);
                 fold.SetMeta("count",(double)source.Total);
@@ -376,9 +442,11 @@ internal sealed class GeneratedCardOrigins
     internal sealed record Origin(string Owner,string Id,string Name,string EnemyKind,List<(BattleReport Battle,decimal Count)> Fights)
     {
         internal decimal Total=>Fights.Sum(f=>f.Count);
+        internal string Commands {get;init;}="";
     }
 
     internal required List<Origin> Sources { get;init; }
+    internal bool FromConsole { get;init; }
 
     internal static GeneratedCardOrigins? For(DeckCardRow? row,DeckCardSnapshot? variant=null)
     {
@@ -392,9 +460,10 @@ internal sealed class GeneratedCardOrigins
         {
             var first=group.First();
             return new Origin(group.Key.Owner,group.Key.Source,CardEventGroups.GeneratorName(first.Battle,first.Event),group.Key.EnemyKind,
-                group.GroupBy(item=>item.Battle).Select(g=>(g.Key,g.Sum(x=>x.Count))).ToList());
+                group.GroupBy(item=>item.Battle).Select(g=>(g.Key,g.Sum(x=>x.Count))).ToList())
+                {Commands=row.FromConsole?string.Join("\n",group.Select(item=>item.Event.Card?.ConsoleCommand).OfType<string>().Distinct()):""};
         }).OrderByDescending(x=>x.Total).ToList();
-        return new() {Sources=sources};
+        return new() {Sources=sources,FromConsole=row.FromConsole};
     }
 
     internal static string EnemyKind(BattleReport battle)=>battle.BattleKind.Length>0?battle.BattleKind:
@@ -402,10 +471,11 @@ internal sealed class GeneratedCardOrigins
 
     internal void SetHint(Control target,string action="")
     {
-        var names=Sources.Select(s=>s.Name).Distinct().ToList();
+        var names=Sources.Select(s=>FromConsole?s.Commands:s.Name).Distinct().ToList();
         string highlighted=string.Join(GameLabels.English?", ":"、",names.Take(2));
         string key=names.Count>2?"cardEvents.createdByOthersCount":"cardEvents.createdByCount";
-        string hint=ModText.Get(key,highlighted,GameLabels.CardCount((int)Sources.Sum(row=>row.Total)));
+        string count=GameLabels.CardCount((int)Sources.Sum(row=>row.Total));
+        string hint=FromConsole?ModText.Get("origin.commandCount",count)+"\n"+highlighted:ModText.Get(key,highlighted,count);
         ReportHints.Set(target,action.Length>0?action+"\n"+hint:hint,accent:highlighted);
     }
 }

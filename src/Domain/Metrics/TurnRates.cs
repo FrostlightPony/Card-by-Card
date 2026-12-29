@@ -80,13 +80,13 @@ internal static class TurnRates
         var rows=matches.ToList();
         var relevant=battles.Where(b=>b.Players.Any(p=>p.Id==owner)).ToList();
         if(relevant.Any(b=>!Recorded(b)))return null;
-        if(rows.Any(r=>r.TurnsUncertain || r.Origin is not ("deck" or "generated") && (r.Plays>0 || r.Damage!=0)))
+        if(rows.Any(r=>r.TurnsUncertain || !r.TracksTurns && (r.Plays>0 || r.Damage!=0)))
             return null;
         // Another copy's turns cannot fill a gap in a played permanent card's history.
         if(rows.Any(r=>r.Origin=="deck" && r.Played.Any(p=>!r.Turns.ContainsKey(p.Battle) && relevant.Contains(p.Battle))))
             return null;
-        if(rows.Any(r=>r.Origin=="generated" && (r.Turns.Count==0 ||
-            relevant.Any(b=>r.MissingGeneratedTurns?.Contains(b)==true))))return null;
+        if(rows.Any(r=>r.IsTemporary && (r.Turns.Count==0 ||
+            r.TemporaryCopies?.Any(c=>c.Turns==null && relevant.Contains(c.Battle))==true)))return null;
         return relevant.Sum(b=>TurnSpan.Count(rows.SelectMany(r=>r.Turns.GetValueOrDefault(b)??[])));
     }
 }

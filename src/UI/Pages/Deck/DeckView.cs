@@ -675,6 +675,7 @@ public sealed partial class DeckView : IDisposable
             origins.SetHint(cell.Inspect,cell.Generated!=null?action+cell.Hint:action);
             return;
         }
+        if(cell.Snapshot.ConsoleCommand is {} command)action+="\n"+ModText.Get("origin.cardCommand")+"  "+command;
         string details=cell.Unavailable && cell.Snapshot.DescriptionText.Length>0
             ? "\n"+RoomPage.CardDescriptionText(cell.Snapshot.DescriptionText) : "";
         ReportHints.Set(cell.Inspect,(action+cell.Hint+details).Trim());

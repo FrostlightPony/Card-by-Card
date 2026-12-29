@@ -66,13 +66,13 @@ internal sealed class FollowUpReport
         new ContributionTrend.Sample(f.Target.Battle,f.Round,m.Key,f.Value))).ToList();
 
     internal static FollowUpReport Read(List<BattleReport> battles,UtilitySource source,DeckCardRow? row,
-        List<UtilityEffect> effects,decimal held)
+        List<UtilityEffect> effects,decimal held,BattleReport? current=null)
     {
         var report=new FollowUpReport();
         var owner=source.Owner;
         var upgrades=new Group("upgrade");
         var plays=new Dictionary<FollowUpPlay,Target>();
-        foreach(var item in UpgradeOutcomes.For(effects))
+        foreach(var item in UpgradeOutcomes.For(effects,current))
         {
             var c=item.Change;
             var target=upgrades.Add(new(item.Battle,c.RecipientId,c.Card,item.Complete));
@@ -91,7 +91,7 @@ internal sealed class FollowUpReport
             "cardReplayed" or "cardReplay" or "energySurcharge" or "starsSurcharge" || GeneratedOutcomes.OriginalMetric(e.Metric)!=null).GroupBy(e=>e.Battle))
         {
             var battle=fight.Key;
-            var full=battle.Completed && !battle.JoinedMidCombat && battle.Rounds?.Exists(r=>r.Partial)!=true;
+            var full=FollowUpPlays.TrackedThroughNow(battle,current);
             var results=OrbProjection.Unique(fight.Where(e=>GeneratedOutcomes.OriginalMetric(e.Metric)!=null))
                 .ToLookup(e=>(e.Generated,e.Change));
             void Attach(Target target,GeneratedCardReport? generated,CardChangeReport? change)
@@ -166,7 +166,7 @@ internal sealed class FollowUpReport
             var grants=fight.Where(e=>e.Metric=="cardReplay").Select(e=>e.Change).OfType<CardChangeReport>().Distinct().ToList();
             if(grants.Count>0)
             {
-                replay.Complete&=FollowUpPlays.ReplayComplete(battle);
+                replay.Complete&=FollowUpPlays.ReplayComplete(battle,current);
                 foreach(var c in grants)
                     replay.Add(new(battle,c.RecipientId,c.Card,replay.Complete,0)).Add(c.Round,"cardReplay",c.After-c.Before);
             }
@@ -199,7 +199,7 @@ internal sealed class FollowUpReport
                 bool repeat=c.Metric=="cardReplayed";
                 var group=repeat?replay:auto;
                 if(!confirmed.TryGetValue(c,out var play))continue;
-                var target=group.Add(new(battle,c.RecipientId,play.Card??c.Card,repeat?FollowUpPlays.ReplayComplete(battle):full));
+                var target=group.Add(new(battle,c.RecipientId,play.Card??c.Card,repeat?FollowUpPlays.ReplayComplete(battle,current):full));
                 target.Add(play.Round,"plays",1);
                 Attach(target,null,c);
             }
@@ -212,7 +212,7 @@ internal sealed class FollowUpReport
         if(held>0 || row!=null && battles.Any(b=>b.Retentions is {Count:>0}))
         {
             var retained=new Group("retained");
-            var intervals=FollowUpPlays.Retentions(battles,owner,source.Id,row);
+            var intervals=FollowUpPlays.Retentions(battles,owner,source.Id,row,current);
             retained.Complete=Math.Abs(held-intervals.Where(x=>!x.Intrinsic).Sum(x=>x.Credit))<0.000001m;
             plays.Clear();
             foreach(var episode in intervals.GroupBy(x=>(x.Battle,x.Episode)))

@@ -98,6 +98,9 @@ internal sealed partial class ContributionPage
             ?m with {Group=null}:m).ToList();
     }
 
+    private static string UsageCount(decimal used,decimal count,bool known)=>known
+        ?ModText.Get(count==1?"follow.use.one":"follow.use",N(used),N(count)):ModText.Get("follow.unknown");
+
     private static (string,string,string) FollowBadge(Series series,List<Fact> facts,List<BattleReport> battles,
         UtilitySource source,bool header=false)
     {
@@ -113,13 +116,13 @@ internal sealed partial class ContributionPage
         {
             "plays"=>PlayCount(amount,true).Item3,
             "held"=>ModText.Get("follow.held",N(amount)),
-            "used" or "generated" or "cardUpgraded" or "cardTransformed"=>ModText.Get("follow.cards",N(amount)),
+            "used" or "generated" or "cardUpgraded" or "cardTransformed"=>ModText.Get(amount==1?"follow.cards.one":"follow.cards",N(amount)),
             _=>UtilityAmount(FollowIcon(series.Metric),amount)
         };
         if(header && series.Metric!="held")
         {
             if(series.Metric=="plays" && series.Group.Kind is "created" or "transformed")
-                valueText=ModText.Get("follow.section.plays",N(amount));
+                valueText=ModText.Get(amount==1?"follow.section.plays.one":"follow.section.plays",N(amount));
             else valueText=(series.Metric=="plays"?ModText.Get("follow."+series.Group.Kind+"Plays"):label)+" "+valueText;
         }
         if(UpgradeExtra(series.Metric))label=(header?"":label+"\n")+UpgradeHint(series.Metric);
@@ -152,7 +155,7 @@ internal sealed partial class ContributionPage
         var plays=group.Kind=="created"?metrics.Find(m=>m.Group==group && m.Metric=="plays"):null;
         if(group.Kind is "upgrade" or "created" or "transformed" && current?.Metric is not ("cardUpgraded" or "cardTransformed"))
         {
-            var usage=group.Complete?ModText.Get("follow.use",N(group.Used),N(group.Count)):ModText.Get("follow.unknown");
+            var usage=UsageCount(group.Used,group.Count,group.Complete);
             badges.Add(("used",ModText.Get("follow.useHint"),ModText.Get("follow.usedLabel",usage)));
         }
         if(group.Kind=="retained")
@@ -353,7 +356,7 @@ internal sealed partial class ContributionPage
                     if(t.Recipient!=owner)name+="  → "+RoomPage.RoomPlayerName(t.Battle.Players,t.Recipient);
                     bool known=copies.All(c=>c.Complete);
                     int used=copies.Count(c=>c.Facts.Any(f=>f.Metric=="plays"));
-                    string usage=known?ModText.Get("follow.use",used,copies.Count()):ModText.Get("follow.unknown");
+                    string usage=UsageCount(used,copies.Count(),known);
                     var detail=new ReportDetailRow(list,name,RecordedCardArt(t.Face,t.Face.CardId));
                     CardDetails.AddMetricBadges(detail.Metrics,[("cardUpgraded",ModText.Get("follow.useHint"),usage),
                         PlayCount(copies.SelectMany(c=>c.Facts).Count(f=>f.Metric=="plays"),known)],battles,owner);

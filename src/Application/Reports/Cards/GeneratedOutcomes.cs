@@ -31,9 +31,7 @@ internal static class GeneratedOutcomes
         var origins=battle.GeneratedCards.Where(g=>g.PlayerId==creator && GeneratedCardHistory.CreatorGroup(g)!="enemy" && g.Amount>0 && g.Source.Length>0 &&
             (g.InstanceId.Length>0 || g.Card?.InstanceId.Length>0 || g.Card?.RunInstanceId.Length>0))
             .ToList();
-        var transformed=battle.CardChanges.Where(c=>c.Metric=="cardTransformed" && c.Before!=c.After &&
-            c.RecipientId.Length>0 && c.Card.InstanceId.Length>0 && c.BeforeCard is {} before &&
-            before.InstanceId!=c.Card.InstanceId)
+        var transformed=battle.CardChanges.Where(c=>c.IsCombatTransform)
             .ToLookup(c=>(c.RecipientId,c.Card.InstanceId));
         if(origins.Count==0 && !transformed.Any(g=>g.Any(c=>c.PlayerId==creator)))return new();
 

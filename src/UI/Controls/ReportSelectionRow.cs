@@ -1,7 +1,41 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 
 namespace CombatStatistics.UI;
+
+// Keep the exact plain caption for accessibility and navigation. Record color
+// spans as we compose it, so a card name never matches an origin by accident.
+internal sealed class ReportTitle(string text)
+{
+    internal string Text {get;private set;}=text;
+    private List<(int Start,int Length,Color Ink)>? spans;
+
+    internal void Append(string value,Color? ink=null)
+    {
+        if(ink is {} color && value.Length>0)(spans??=[]).Add((Text.Length,value.Length,color));
+        Text+=value;
+    }
+
+    internal Control Caption(bool wrap)
+    {
+        var mode=wrap?TextServer.AutowrapMode.WordSmart:TextServer.AutowrapMode.Off;
+        if(spans==null)return new Label {Text=Text,AutowrapMode=mode,VerticalAlignment=VerticalAlignment.Center};
+        var rich=new RichTextLabel {Name="SourceCaption",FitContent=true,ScrollActive=false,AutowrapMode=mode,
+            AccessibilityName=Text,FocusMode=Control.FocusModeEnum.None};
+        int offset=0;
+        foreach(var (start,length,ink) in spans)
+        {
+            rich.AddText(Text[offset..start]);
+            rich.PushColor(ink);
+            rich.AddText(Text.Substring(start,length));
+            rich.Pop();
+            offset=start+length;
+        }
+        rich.AddText(Text[offset..]);
+        return rich;
+    }
+}
 
 internal sealed class ReportSelectionRow
 {
@@ -112,15 +146,19 @@ internal sealed class ReportSelectionRow
     }
 
     internal static Label AddTitle(Container host,string title,Texture2D? icon=null,string? subtitle=null,Vector2? iconSize=null,Control? badge=null,Control? belowTitle=null)
+        =>(Label)AddTitle(host,new ReportTitle(title),icon,subtitle,iconSize,badge,belowTitle);
+
+    internal static Control AddTitle(Container host,ReportTitle title,Texture2D? icon=null,string? subtitle=null,Vector2? iconSize=null,Control? badge=null,Control? belowTitle=null)
     {
+        var label=title.Caption(wrap:badge==null);
+        label.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
+        label.MouseFilter=Control.MouseFilterEnum.Ignore;
         if(icon!=null)
         {
             var art=RoomPage.RoomImage("SourceIcon",icon,iconSize??new Vector2(32,32));
             art.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
             host.AddChild(art);
         }
-        var label=new Label {Text=title,AutowrapMode=TextServer.AutowrapMode.WordSmart,
-            SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,MouseFilter=Control.MouseFilterEnum.Ignore};
         Container titleHost=host;
         if(badge!=null)
         {
@@ -130,8 +168,6 @@ internal sealed class ReportSelectionRow
             host.AddChild(line);
             titleHost=line;
             label.SizeFlagsHorizontal=Control.SizeFlags.ShrinkBegin;
-            label.AutowrapMode=TextServer.AutowrapMode.Off;
-            label.VerticalAlignment=VerticalAlignment.Center;
         }
         if(subtitle==null && belowTitle==null)titleHost.AddChild(label);
         else

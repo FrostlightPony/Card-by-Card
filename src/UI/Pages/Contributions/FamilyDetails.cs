@@ -28,11 +28,9 @@ internal sealed partial class ContributionPage
             .Select(key=>SourceMetricChoice(key,battles,source.Source,art)).ToList();
         if(options.Count==0 && available.FirstOrDefault() is {} fallback)
             options.Add(SourceMetricChoice(fallback,battles,source.Source,art));
-        if(options.Count==0)
-        {
-            Text(body,ModText.Get("utility.noPlaysOrUtilityEffectsRecorded"),true);
-            return;
-        }
+        if(available.All(key=>key=="plays") && source.Effects.Count==0 && source.Results?.Lines.Count is not >0)
+            DrawEmptyCardResult(body,family);
+        if(options.Count==0)return;
         var state=TrendState($"family:{source.Source}:{overlay.scope}:{overlay.page}:{ranking}");
         if(!options.Any(o=>o.Key==state.Metric))state.Metric=available.Contains(preferred)?preferred:options[0].Key;
         var category=MetricPage(state.Metric);
@@ -70,12 +68,12 @@ internal sealed partial class ContributionPage
         string Caption(List<ContributionSource> items,DeckCardRow face)
         {
             if(!sameFace || face.HistoricalOnly || face.FamilyOnly || face.IsFallback)
-                return items.Count>1?FamilyTitle(battles,items):SourceCaption(battles,items[0]);
-            if(deckOnly && items.Count==1 && face.Count==1 && face.FloorAddedToDeck is >0 and var floor)
+                return items.Count>1?FamilyTitle(battles,items).Text:SourceCaption(battles,items[0]);
+            if(deckOnly && !face.FromConsole && items.Count==1 && face.Count==1 && face.FloorAddedToDeck is >0 and var floor)
                 return ModText.Get("origin.acquired",floor);
-            string origin=OriginOf(items[0]);
-            string name=!oneCreator && face.GenerationSource.Length>0
-                ?ModText.Get("origin.from",Display(battles,owner,face.GenerationSource))
+            string origin=CaptionOrigin(face,owner);
+            string name=(!oneCreator || face.Origin is "combatTransform" or "combatAdded") && face.GenerationSource.Length>0
+                ?ProviderName(battles,owner,face)
                 :ModText.Get("origin."+(origin=="created"?"generated":origin));
             int count=items.Sum(i=>i.Card!.Row.Count);
             return count>0 && items.All(i=>i.Card!.Row.CountKnown)?name+" ×"+count:name;

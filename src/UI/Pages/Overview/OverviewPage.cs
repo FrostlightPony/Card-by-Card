@@ -130,9 +130,8 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
         overviewFolds["players"]=true;
     }
 
-    internal static (string Name, decimal Value)[] ScoreLabels(PlayerScore score) =>
-        [(MetricName("damage"), score.Dealt), (MetricName("assist"), score.Assist),
-         (MetricName("receivedAssist"), score.Received)];
+    internal static string ContributionBasis(PlayerScore score)=>score.Assist==0 && score.Received==0?"":
+        ModText.Get("overview.contributionFormula",N(score.Dealt),N(score.Assist),N(score.Received));
 
     internal static string PersonalContributionName=>ModText.Get("overview.personalDamageContribution");
 
@@ -212,22 +211,25 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
 
     private Action Players(VBoxContainer host,List<BattleReport> range,List<PlayerReport> players,List<StatEntry> entries,Dictionary<string,PlayerScore> scores)
     {
+        var bars=overlay.PlayerBars(players);
         var rows=new Dictionary<string,(PanelContainer Line,Button? Award,Label Value,VBoxContainer Bar)>();
         foreach(var player in players)
         {
             string id=player.Id;
-            string name=MemberName(players,player);
+            string name=bars.Name(player);
             var entry=new ReportSelectionRow(name,false,overlay.selectedPlayer==id,()=>overlay.Navigation.SelectPlayer(id),
                 horizontalPadding:10,flat:true);
             entry.Action.Name="StatisticsPlayer_"+id;
             host.AddChild(entry.Root);
             var award=overlay.Accolades.PlayerBadge(id,32,'O');
             var info=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+            entry.Content.AddChild(PlayerDamageBar.Marker(overlay.ReportPlayerColor(id)));
             entry.AddTitle(name,overlay.CharacterPortrait(player.CharacterId),iconSize:new(40,40),belowTitle:info);
             if(award!=null)entry.Content.AddChild(award);
             var value=ReportMetricBadge.Add(info,"PlayerValue",HudWorkspace.RankingIcon(overviewMetric),"",22,open:()=>
             {
                 bool block=overviewMetric==HudMetric.Absorbed;
+                if(!block)overlay.preferences.ShowSourceCredit=overviewMetric==HudMetric.Contribution;
                 overlay.Contribution.OpenContributionRanking(id,block?Page.Block:Page.Damage);
                 if(block)overlay.Contribution.SortByAbsorbedBlock();
                 else overlay.Contribution.ResetDamageSort();
@@ -241,7 +243,8 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
 
         void Draw()
         {
-            var shares=range.SelectMany(b=>BattleAssists.ByTeammate(b,forDamageBar:false))
+            bool outgoing=overviewMetric==HudMetric.Contribution;
+            var shares=range.SelectMany(b=>BattleAssists.ByTeammate(b,forDamageBar:!outgoing))
                 .GroupBy(pair=>pair.Key).ToDictionary(g=>g.Key,g=>g.Sum(p=>p.Value));
             var blocks=entries.Where(e=>e.Metric=="blockAbsorbed").GroupBy(e=>e.PlayerId)
                 .ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Amount));
@@ -265,12 +268,12 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
                     HudMetric.Absorbed=>"OverviewBlockRanking",HudMetric.Contribution=>"PersonalDamageContribution",
                     _=>"ActualDamageMetric"
                 };
-                var tip=OverviewTitle(overviewMetric)+"  "+N(amount);
-                if(overviewMetric==HudMetric.Contribution)
-                    tip+="\n"+ModText.Get("overview.contributionFormula",N(score.Dealt),N(score.Assist),N(score.Received));
                 ReportMetricBadge.SetIcon(row.Value,HudWorkspace.RankingIcon(overviewMetric));
-                ReportMetricBadge.SetValue(row.Value,N(amount),tip);
-                var segments=PlayerSegments(overviewMetric,score,amount,id,players,shares);
+                ReportMetricBadge.SetValue(row.Value,N(amount),OverviewTitle(overviewMetric)+"  "+N(amount),
+                    outgoing?ContributionBasis(score):"");
+                List<SegmentedBar.Segment> segments=overviewMetric==HudMetric.Absorbed
+                    ?[new(ReportPalette.BlockFill,amount,Icon:UtilityMetricIcon("blockAbsorbed",[],""),Hint:OverviewTitle(overviewMetric))]
+                    :bars.Segments(id,outgoing,amount,BattleAssists.ForPlayer(shares,id,outgoing),score);
                 if(!SegmentedBar.Update(row.Bar,peak,segments))
                 {
                     host.RemoveChild(row.Bar);
@@ -288,29 +291,6 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
         Draw();
         overlay.refreshPlayerStatistics=(current,latest)=>{scores=current;entries=latest;Draw();};
         return Draw;
-    }
-
-    private SegmentedBar.Segment[] PlayerSegments(HudMetric metric,PlayerScore score,decimal amount,string id,
-        List<PlayerReport> players,Dictionary<(string Recipient,string Giver),decimal> shares)
-    {
-        if(metric==HudMetric.Absorbed)return [new(ReportPalette.BlockFill,amount,
-            Icon:UtilityMetricIcon("blockAbsorbed",[],""),Hint:OverviewTitle(metric))];
-        bool given=metric==HudMetric.Contribution;
-        decimal assisted=Math.Clamp(given?score.Assist:score.Received,0,Math.Max(0,amount));
-        string kind=given?"assist":"receivedAssist";
-        SegmentedBar.Segment Part(decimal value,Color color,string icon,string label)=>
-            new(color,value,Icon:UtilityMetricIcon(icon,[],""),Hint:label,
-                BadgeValue:N(value)+(amount>0?"  ("+N(100*value/amount)+"%)":""));
-        if(assisted==0)return [Part(amount,ReportPalette.BaseDamage,"damage",ModText.Get("overview.ownDamage"))];
-        var peers=players.Where(p=>p.Id!=id)
-            .Select(p=>(Player:p,Value:shares.GetValueOrDefault(given?(p.Id,id):(id,p.Id))))
-            .Where(p=>p.Value>0).OrderByDescending(p=>p.Value).ToList();
-        var help=Part(assisted,given?ReportPalette.DamageAssist:ReportPalette.TeammateAssist,kind,MetricName(kind));
-        // Only list peers if the split explains the entire segment.
-        if(Math.Abs(peers.Sum(p=>p.Value)-assisted)<.00001m)
-            help=help with {Shares=peers.Select(p=>new ReportHints.Share(MemberName(players,p.Player),
-                overlay.CharacterPortrait(p.Player.CharacterId),N(p.Value))).ToList()};
-        return [Part(amount-assisted,ReportPalette.BaseDamage,"damage",ModText.Get("overview.ownDamage")),help];
     }
 
     private void DrawLeadingSources(VBoxContainer? host,VBoxContainer? chart,List<BattleReport> battles,string owner,List<StatEntry> entries,

@@ -70,6 +70,7 @@ internal static partial class RoomCapture
         // Clients build a replay snapshot even when only the host writes a save.
         if(save!=null && RunManager.Instance.NetService.Type==NetGameType.Client)
             Observe(()=>ModRuntime.SetPartyCheckpoint(RunIdentity.Checkpoint(save)));
+        if(save!=null)Observe(()=>DeckCapture.SaveConsoleDeck(run,save));
         ModRuntime.SetRoute(ReadRoute(run));
     });
 

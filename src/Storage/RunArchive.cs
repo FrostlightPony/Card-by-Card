@@ -123,6 +123,14 @@ public sealed class RunArchive : IRunArchive
         SaveHistory();
     }
 
+    public void SetConsoleDeck(List<ConsoleDeckCard>? cards)
+    {
+        if(folder==null || (Data.ConsoleDeck??[]).SequenceEqual(cards??[]))return;
+        Data.ConsoleDeck=cards;
+        historyDirty=true;
+        RequestHistorySave();
+    }
+
     public bool SetRoute(List<RouteNodeReport> nodes)
     {
         if (folder == null) return false;

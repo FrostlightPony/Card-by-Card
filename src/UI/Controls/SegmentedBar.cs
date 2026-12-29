@@ -28,16 +28,20 @@ internal static class SegmentedBar
     {
         if(maximum<=0 || !states.TryGetValue(root,out var state) || state.Positive.Length!=segments.Count)return false;
         decimal used=0;
+        int part=0;
         for(int i=0;i<segments.Count;i++)
         {
             var segment=segments[i];
             bool positive=segment.Value>0;
             bool named=(positive || state.HasLead) && !string.IsNullOrEmpty(segment.Name);
             if(state.Positive[i]!=positive || state.Named[i]!=named)return false;
-            if(positive)used+=segment.Value;
+            if(!positive)continue;
+            // A single solid fill can become a teammate's share as the metric changes.
+            if((state.Parts[part++].Outline!=null)!=(segment.Hint!=null || segment.Name!=null))return false;
+            used+=segment.Value;
         }
         if(state.Remainder!=(maximum>used))return false;
-        int part=0;
+        part=0;
         foreach(var segment in segments)
             if(segment.Value>0)SetPart(state.Parts[part++],maximum,segment);
         if(state.Remainder)SetPart(state.Parts[part],maximum,new(ReportPalette.Track,maximum-used,Hint:remainingHint));

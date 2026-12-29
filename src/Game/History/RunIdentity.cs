@@ -100,6 +100,7 @@ internal static class RunIdentity
         if(resumed && ModRuntime.SelectedRunKey==key && settledFloorsAtResume is int settled)
         {
             ModRuntime.ResumeAtCheckpoint(settled);
+            Observe(()=>DeckCapture.RestoreConsoleDeck(run));
             settledFloorsAtResume=null;
         }
         if(live!=null && ModRuntime.SelectedRunKey==key)ModRuntime.RecoverMissingBattles(live);

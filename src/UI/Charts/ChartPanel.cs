@@ -213,7 +213,7 @@ internal sealed partial class ChartPanel : VBoxContainer
         if(partSelector==null && kind==ChartKind.Bars && Canvas.PartColor!=null && data.Points.FirstOrDefault(p=>p.Parts!=null)?.Parts is {} parts)
         {
             legend.Visible=true;
-            if(legend.GetParent()==this)MoveChild(legend,1);
+            if(legend.GetParent()==this)MoveChild(legend,axisAbovePlot?2:1);
             legend.Alignment=FlowContainer.AlignmentMode.Center;
             foreach(var part in parts)AddLegend(legend,Canvas,part.Label,Canvas.PartColor(part.Key),limitName:true);
             return;
@@ -222,7 +222,7 @@ internal sealed partial class ChartPanel : VBoxContainer
         if (!legend.Visible) return;
         if(data.ComparisonName is {} comparison)
         {
-            if(legend.GetParent()==this)MoveChild(legend,1);
+            if(legend.GetParent()==this)MoveChild(legend,axisAbovePlot?2:1);
             AddLegend(legend,Canvas,Canvas.PrimaryName,Canvas.Accent,line:kind==ChartKind.Line);
             AddLegend(legend,Canvas,comparison,Canvas.ComparisonColor,line:kind==ChartKind.Line,comparison:true);
             return;

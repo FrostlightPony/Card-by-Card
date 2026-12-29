@@ -561,9 +561,9 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         ChartData Query(string metric,string axis)
         {
             bool rate=overlay.preferences.ShowTurnRates && metric!="plays";
-            var points=cards.Values.Select(card=>new ChartPoint(card.Key,card.Name,ContributionAmount(card.Row,metric),
+            var points=cards.Values.Select(card=>new ChartPoint(card.Key,card.Name,RankedValue([card.Row],metric),
                 card.Detail,Weight:card.Turns))
-                .OrderByDescending(p=>ContributionSortValue(p.Value!.Value,rate,p.Weight))
+                .OrderByDescending(p=>p.Value is {} n?ContributionSortValue(n,rate,p.Weight):null)
                 .ThenBy(p=>p.Label,StringComparer.CurrentCulture).ToList();
             return new(points,Weighted:rate);
         }
@@ -588,8 +588,9 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         if(overlay.selectedPlayer is not {} owner)return;
         var rows=all.Where(row=>
             overlay.DeckLinks.deckSource!=null && ReferenceEquals(row.Card,overlay.DeckLinks.deckSource) || row.Totals.Any(metric=>metric.Value!=0) ||
-            row.Card?.Row.CreationDetails.Count>0 || row.Dealt>0 || row.Provided>0).ToList();
-        bool canHold=all.Any(r=>r.Card?.Row.Origin is "deck" or "generated");
+            row.Card?.Row.Plays>0 || row.Card?.Row.TemporaryCopies?.Count>0 || contributionOrigin=="console" && row.Card?.Row.Count>0 ||
+            row.Dealt>0 || row.Provided>0).ToList();
+        bool canHold=all.Any(r=>r.Card?.Row.TracksTurns==true);
         bool canPlay=all.Any(r=>r.Card!=null);
         if(IsAverage(combinedSort) && (!canPlay || (!canHold && combinedSort.StartsWith("held",StringComparison.Ordinal))))
             combinedSort="damage";
@@ -600,16 +601,18 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         {
             ReportHints.Set(sort,ModText.Get(combinedSort.StartsWith("each",StringComparison.Ordinal)?"origin.perPlayHint":"origin.turnHint"));
             rows.RemoveAll(r=>r.Card==null || (combinedSort.StartsWith("held",StringComparison.Ordinal) &&
-                r.Card.Row.Origin is not ("deck" or "generated")));
+                !r.Card.Row.TracksTurns));
         }
 
         var groups=overlay.CardDetails.RankedFamilies(battles,all,rows,combinedSort);
         var selected=SelectedContribution(groups,rows);
+        decimal peak=RankedMetric(combinedSort)=="damage"
+            ?groups.Max(group=>RankAmount(battles,group,combinedSort))??0:0;
         var (left,right,trends)=SourceColumns();
         if(SourceRanking(left,()=>combinedSort is "" or "name" or "damage"?"totalDamage":combinedSort,sort) is {} host)
         {
             host.Name="ContributionRanking";
-            overlay.CardDetails.DrawRankedFamilies(host,groups,battles,selected,DrawRow);
+            overlay.CardDetails.DrawRankedFamilies(host,groups,battles,selected,DrawRow,peak);
             if(rows.Count==0)Text(host,ModText.Get("utility.noPlaysOrUtilityEffectsRecorded"),true);
         }
         if(contributionOrigin=="all" && !IsAverage(combinedSort))overlay.Rooms.DrawRangeRoomCards(left,battles,owner);
@@ -618,12 +621,12 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         Button DrawRow(VBoxContainer list,ContributionSource row)
         {
             var (rate,turns)=ContributionRate(battles,row);
-            return RankingRow(list,battles,row,Page.Contributions,row==selected,rate,turns).Action;
+            return RankingRow(list,battles,row,Page.Contributions,row==selected,rate,turns,peak:peak).Action;
         }
     }
 
     internal string ContributionName(List<BattleReport> battles,ContributionSource row,bool withBadges=false) =>
-        row.Family is {} family?FamilyTitle(battles,family):
+        row.Family is {} family?FamilyTitle(battles,family).Text:
         row.Source.Id==SourceResults.NaturalDraw?ModText.Get("source.naturalDraw"):
         row.Source.Id=="UNKNOWN"?ModText.Get("common.unknownSource"):
         row.Card is {} card?DamageName(battles,row.Source.Id,card.Row)+CardQualifier(card.Row,withBadges):UtilityName(battles,row.Source)+
@@ -657,6 +660,8 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     }
 
     private static string GeneratedContributionHint(string hint,DeckCardRow? row)=>
+        row?.FromConsole==true?CardEventGroups.Join(hint,ModText.Get("origin.console")):
+        row?.Origin is "combatAdded" or "combatTransform"?CardEventGroups.Join(hint,ModText.Get("origin."+row.Origin)):
         row?.Origin=="generated"?CardEventGroups.Join(hint,GameLabels.CardsGenerated):hint;
 
     internal (bool Rate,int? Turns) ContributionRate(List<BattleReport> battles,ContributionSource row)
