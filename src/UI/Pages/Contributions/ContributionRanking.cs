@@ -133,12 +133,12 @@ internal sealed partial class ContributionPage
             MouseFilter=Control.MouseFilterEnum.Ignore,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,
             SizeFlagsStretchRatio=SplitTrends?1f:mode==Page.Contributions?2.2f:1.55f};
         Control? belowTitle=stacked?summary:null;
-        int? recordedPlays=null;
+        var origins=source.Owner==overlay.selectedPlayer?overlay.deck?.Origins:null;
+        var enchanted=EnchantmentSources.For(battles,source,origins);
         if(face!=null)
         {
-            recordedPlays=CardPlays(members).Count;
             bool singleOrigin=family==null || family.All(r=>!r.Card!.Row.FamilyOnly && Branch(r)==Branch(row));
-            var count=CardSubtitle(recordedPlays,key=="plays",battles,
+            var count=CardSubtitle(CardPlays(members).Count,key=="plays",battles,
                 singleOrigin && !ambiguous && partTitle==null?face:null,source.Owner);
             // In narrow columns the subtitle and right-aligned effects share the second line.
             if(stacked)summary.AddChild(count);
@@ -151,7 +151,19 @@ internal sealed partial class ContributionPage
             if(stacked)summary.AddChild(provider);
             else belowTitle=provider;
         }
-        var caption=new HFlowContainer {Name="UtilitySummary",Alignment=stacked && face==null?FlowContainer.AlignmentMode.Begin:FlowContainer.AlignmentMode.End,
+        else if(enchanted is {Faces.Count:>0})
+        {
+            var first=enchanted.Faces[0];
+            string label=enchanted.Faces.Count==1?UtilityCardName(first,first.CardId,first.UpgradeLevel):
+                enchanted.CountKnown?GameLabels.CardCount(enchanted.Faces.Count):ModText.Get("origin.mixed");
+            Control count=enchanted.Plays is {} plays?PlaySubtitle(plays,false):ReportSelectionRow.Subtitle(
+                enchanted.Turns is {} turnsActive?ModText.Get(turnsActive==1?"navigation.totalTurns.one":"navigation.totalTurns.other",turnsActive):
+                ModText.Get(enchanted.Fights==1?"common.battleCount.one":"common.battleCount.other",enchanted.Fights),16);
+            var provider=ProviderSubtitle(label,null,"created",count);
+            if(stacked)summary.AddChild(provider);
+            else belowTitle=provider;
+        }
+        var caption=new HFlowContainer {Name="UtilitySummary",Alignment=stacked && summary.GetChildCount()==0?FlowContainer.AlignmentMode.Begin:FlowContainer.AlignmentMode.End,
             SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,MouseFilter=Control.MouseFilterEnum.Ignore};
         summary.AddChild(caption);
         var badge=row.ReceivedBy==null && row.Commands==null && !ambiguous && partTitle==null && mode==Page.Contributions && family==null?overlay.Accolades.SourceBadge(row,select!):null;
@@ -220,11 +232,27 @@ internal sealed partial class ContributionPage
         if(rate && family==null)hint+="\n"+RateHint(turns,relic:relic);
         if(overlap>0)hint+="\n"+ModText.Get("orbs.sharedHit");
         if(family==null)hint=SourceHint(battles,row,hint);
-        if(recordedPlays is {} totalPlays)hint+="\n"+ModText.Get("origin.plays",totalPlays);
-        ReportHints.Set(pick,hint.TrimStart(),beside:true);
+        var lines=new List<ReportHints.Detail>();
+        if(enchanted is {Faces.Count:>0})
+        {
+            foreach(var group in enchanted.Faces.GroupBy(c=>origins?.Enchantment(c,source.Id,PermanentDeckIdentity.Enchantment(c).Amount)))
+            {
+                if(group.Key is {} grant)
+                {
+                    var provider=grant.Source.StartsWith("EVENT.",StringComparison.Ordinal)
+                        ?UiTexture("images/ui/run_history/event.png"):UtilityArt(battles,new(grant.Owner,grant.Source));
+                    lines.Add(new(ModText.Get("origin.enchantedBy",DeckView.GrantName(grant)),provider,GameLabels.Floor(grant.Floor)));
+                }
+                if(enchanted.Faces.Count>1)
+                    foreach(var card in group)
+                        lines.Add(new(UtilityCardName(card,card.CardId,card.UpgradeLevel),RecordedCardArt(card,card.CardId)));
+            }
+        }
+        if(hint.Trim().Length>0)lines.Add(new(hint.Trim(),art));
+        ReportHints.SetDetails(pick,lines,beside:true);
         if(row.SharedSources is not {Count:>0})
             ReportInspection.BindSourceInspection(pick,source.Id,face,entry.Root,art,
-                amount:UtilityProjection.EnchantmentAmount(battles,source),
+                amount:enchanted?.Amount,
                 versions:family?.Select(item=>item.Card!.Row));
         if(peak>0 && value is >0)
             DrawRankBar(host,battles,family==null?row:CombinedSource(family),key,value.Value,peak,rate,turns,selected,denominator);

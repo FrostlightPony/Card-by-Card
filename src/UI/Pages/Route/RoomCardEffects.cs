@@ -50,7 +50,7 @@ internal sealed partial class RoomPage
                 .Concat(records.Select(c=>(c.Metric,(decimal)Math.Abs(c.After-c.Before))))
                 .GroupBy(e=>e.Metric).Select(g=>(g.Key,MetricName(g.Key),MetricAmount(g.Key,g.Sum(e=>e.Item2)))).ToList();
             var button=overlay.Section(host,"roomCard:"+stop.Node.Id+":"+owner+":"+source.Id+source.Variant,face is {ExternalModel:true,Name.Length:>0}?
-                face.Name:ModelLabel("CARD",source.Id,face?.Name??source.Id),body=>
+                face.Name:SourceIdentity.ModId(source.Id)??ModelLabel("CARD",source.Id,face?.Name??source.Id),body=>
             {
                 var badges=new HFlowContainer();
                 body.AddChild(badges);
@@ -62,7 +62,7 @@ internal sealed partial class RoomPage
                 overlay.Contribution.DrawDeckUpgrades(body,stop.Node.Floor,stop.Room,records);
                 if(rewards.Contains(source))
                     OverviewPage.DrawRouteRewards(body,rewards[source].ToList(),Math.Max(75,overlay.ReportWidth-136));
-            },headerIcon:RecordedCardArt(face,source.Id),headerRight:overlay.CardDetails.CardDetailSummary(0,metrics.Take(2).ToList(),[],owner));
+            },headerIcon:face==null?UtilityArt([],source):RecordedCardArt(face,source.Id),headerRight:overlay.CardDetails.CardDetailSummary(0,metrics.Take(2).ToList(),[],owner));
             button.Name="RoomCardSource";
         }
     }

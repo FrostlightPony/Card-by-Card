@@ -15,6 +15,7 @@ namespace CombatStatistics.UI;
 public sealed partial class DeckView : IDisposable
 {
     private const int Gap = 12;
+    internal DeckOrigins? Origins;
     private int CardWidth=>compact?146:203;
     private bool compact,onlyAwarded,merged=true;
     private readonly Button awardFilter;
@@ -39,14 +40,12 @@ public sealed partial class DeckView : IDisposable
         public required Label Placeholder;
         public required TextureRect Portrait;
         public required Label Count;
-        public required Label Origin;
         public required Button Inspect;
         public Button? Award;
         public readonly (Button Button,Label Label)[] Metrics=new (Button,Label)[2];
         public NativeCardFace? Native;
         public NCard? Card;
-        public string Hint="";
-        public GeneratedCardOrigins? Origins;
+        public readonly List<ReportHints.Detail> Hint=[];
         public string Title="";
         public bool Unavailable;
         public string? Language;
@@ -422,8 +421,6 @@ public sealed partial class DeckView : IDisposable
     private void StyleCell(Cell cell)
     {
         cell.Count.AddThemeStyleboxOverride("normal",Tag(ReportPalette.Paper));
-        cell.Origin.AddThemeColorOverride("font_color",ReportPalette.Muted);
-        cell.Origin.AddThemeStyleboxOverride("normal",Tag(ReportPalette.Hover));
         var hover=Tag(ReportPalette.Hover);
         hover.BorderColor=ReportPalette.GoldLine;
         var active=Tag(ReportPalette.Selected);
@@ -469,9 +466,6 @@ public sealed partial class DeckView : IDisposable
 
         count.AddThemeFontSizeOverride("font_size",15);
         tile.AddChild(count);
-        var origin=new Label{Name="Origin",MouseFilter=Control.MouseFilterEnum.Ignore};
-        origin.AddThemeFontSizeOverride("font_size",12);
-        tile.AddChild(origin);
         var inspect=new Button{Name="Inspect",ToggleMode=true,Alignment=HorizontalAlignment.Right,FocusMode=Control.FocusModeEnum.All,
             MouseDefaultCursorShape=Control.CursorShape.PointingHand};
         // The card is a preview; only this transparent control accepts interaction.
@@ -480,12 +474,11 @@ public sealed partial class DeckView : IDisposable
         tile.AddChild(inspect);
         
         var cell=new Cell{Stats=stats,Tile=tile,Face=face,Placeholder=placeholder,Portrait=portrait,
-            Count=count,Origin=origin,Inspect=inspect};
+            Count=count,Inspect=inspect};
         inspect.Pressed+=()=>{inspect.SetPressedNoSignal(false);SelectCell(cell,null);};
         ReportInspection.BindCardInspection(inspect,tile,()=>cell.Native,()=>cell.Snapshot);
         AddMetricButtons(cell);
         StyleCell(cell);
-        tile.MoveChild(origin,-1);
         return cell;
     }
 
@@ -514,24 +507,15 @@ public sealed partial class DeckView : IDisposable
         int shown=cell.Generated?.Count??(individual?1:row.Count);
         cell.Count.Text=shared?ModText.Get("deck.shared",row.Count):row.CountKnown?"×"+shown:"×?";
         cell.Count.Visible=shared || !row.CountKnown || shown!=1;
-        string floor=row.BattleId.Length>0 && range.FirstOrDefault(b=>b.Id==row.BattleId) is {} battle?GameLabels.Floor(battle.Floor):"";
-        cell.Origin.Text=floor;
-        cell.Origin.Visible=row.Origin=="generated" && range.Count>1 && floor.Length>0;
-        cell.Origins=GeneratedCardOrigins.For(row,cell.Generated?.Face);
-        cell.Hint="";
-        if(cell.Copy is {} copy)
-        {
-            if(copy.FloorAddedToDeck is >0 and var acquired)cell.Hint+="\n"+ModText.Get("origin.acquired",acquired);
-            cell.Hint+="\n"+ModText.Get("origin.plays",copy.Plays);
-        }
-        else if(individual && range.Count>0)cell.Hint+="\n"+ModText.Get("deck.sharedHint",row.Count);
-        string summary=cell.Group==null && cell.Copy==null?FullSummary(cell):"";
-        if(cell.Award!=null)cell.Hint+="\n"+cell.Award.AccessibilityName;
-        if(summary.Length>0)cell.Hint+="\n"+summary;
-        if(cell.Group==null && cell.Copy==null && row.Plays>0)cell.Hint+="\n"+ModText.Get("deck.timesPlayed")+row.Plays;
-        if(row.UpgradeLevel<0)cell.Hint+="\n"+ModText.Get("deck.upgradeUnknown");
+        cell.Hint.Clear();
+        SetOrigin(cell);
+        if(cell.Copy!=null || cell.Group==null && row.Plays>0)
+            cell.Hint.Add(new(MetricTitle("plays"),MetricPresentation.UtilityMetricIcon("plays",metricBattles,metricPlayer,row.CardId),
+                (cell.Copy?.Plays??row.Plays).ToString()));
+        if(cell.Copy==null && individual && range.Count>0)cell.Hint.Add(new(ModText.Get("deck.sharedHint",row.Count)));
+        if(row.UpgradeLevel<0)cell.Hint.Add(new(ModText.Get("deck.upgradeUnknown")));
         if(row.ExternalModel && row.Name.Length>0 && row.NameLanguage.Length>0 && row.NameLanguage!=language)
-            cell.Hint+="\n"+ModText.Get("deck.recordedTitle")+row.Name;
+            cell.Hint.Add(new(ModText.Get("deck.recordedTitle")+row.Name));
         SetMetrics(cell);
         PositionFooter(cell);
         SetHint(cell);
@@ -607,9 +591,10 @@ public sealed partial class DeckView : IDisposable
         float badgeWidth=Math.Max(29,cell.Count.GetCombinedMinimumSize().X);
         cell.Count.Position=new Vector2(width-badgeWidth-1,2);
         cell.Count.Size=new Vector2(badgeWidth,22);
-        cell.Origin.Position=new Vector2(width-(cell.Count.Visible?badgeWidth+4:1)-cell.Origin.GetCombinedMinimumSize().X,2);
-        cell.Inspect.Size=cell.Face.Size;
         var visible=cell.Metrics.Where(m=>m.Button.Visible).ToArray();
+        cell.Inspect.Size=cell.Face.Size;
+        float rowTop=top;
+        if(visible.Length>0)top+=FooterHeight;
         if(cell.Award is {} award)
         {
             var size=award.GetCombinedMinimumSize();
@@ -617,19 +602,19 @@ public sealed partial class DeckView : IDisposable
             award.Position=new((width-size.X)/2,top+1);
             top+=size.Y+3;
         }
-        cell.Tile.CustomMinimumSize=new(width,top+(visible.Length>0?FooterHeight:0));
+        cell.Tile.CustomMinimumSize=new(width,top);
         for(int i=0;i<visible.Length;i++)
         {
             var (button,label)=visible[i];
             float span=width/visible.Length;
-            button.Position=new Vector2(i*span,top);
+            button.Position=new Vector2(i*span,rowTop);
             button.Size=new Vector2(span,FooterHeight);
             var badge=label.GetParent<Control>();
             var size=badge.GetCombinedMinimumSize();
             float scale=Math.Min(1,(span-6)/Math.Max(1,size.X));
             badge.Size=size;
             badge.Scale=Vector2.One*scale;
-            badge.Position=new Vector2(i*span+(span-size.X*scale)/2,top+(FooterHeight-size.Y*scale)/2);
+            badge.Position=new Vector2(i*span+(span-size.X*scale)/2,rowTop+(FooterHeight-size.Y*scale)/2);
         }
     }
 
@@ -657,7 +642,7 @@ public sealed partial class DeckView : IDisposable
     {
         cell.Unavailable=true;
         cell.Placeholder.Visible=true;
-        var image=MetricPresentation.RecordedCardArt(cell.Snapshot,cell.Snapshot.CardId);
+        var image=MetricPresentation.CardPortrait(cell.Snapshot,cell.Snapshot.CardId);
         cell.Portrait.Texture=image;
         cell.Portrait.Visible=image!=null;
         cell.Placeholder.AnchorTop=image==null?0:.45f;
@@ -667,18 +652,13 @@ public sealed partial class DeckView : IDisposable
 
     private static void SetHint(Cell cell)
     {
-        cell.Inspect.AccessibilityName=cell.Title+cell.Hint;
         string action=cell.Row.UpgradeLevel>=0 && (cell.Card!=null || cell.Row.Name.Length>0)?
             ModText.Get("common.inspectCard"):"";
-        if(cell.Origins is {} origins)
-        {
-            origins.SetHint(cell.Inspect,cell.Generated!=null?action+cell.Hint:action);
-            return;
-        }
-        if(cell.Snapshot.ConsoleCommand is {} command)action+="\n"+ModText.Get("origin.cardCommand")+"  "+command;
-        string details=cell.Unavailable && cell.Snapshot.DescriptionText.Length>0
-            ? "\n"+RoomPage.CardDescriptionText(cell.Snapshot.DescriptionText) : "";
-        ReportHints.Set(cell.Inspect,(action+cell.Hint+details).Trim());
+        var rows=cell.Hint.ToList();
+        if(cell.Unavailable && cell.Snapshot.DescriptionText.Length>0)
+            rows.Add(new(RoomPage.CardDescriptionText(cell.Snapshot.DescriptionText)));
+        ReportHints.SetDetails(cell.Inspect,rows,action,anchor:cell.Tile);
+        cell.Inspect.AccessibilityName=cell.Title+"\n"+string.Join("\n",rows);
     }
 
     private static void Release(Cell cell)

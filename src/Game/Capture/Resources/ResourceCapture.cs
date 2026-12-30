@@ -35,7 +35,14 @@ internal static class ResourceCapture
     {
         if (card.Enchantment is {} enchantment) WatchModel(enchantment);
         if (!CardTypes.Add(card.GetType())) return;
-        var method = AccessTools.Method(card.GetType(), "OnPlay", [typeof(PlayerChoiceContext),typeof(CardPlay)]);
+        WatchPlay(card.GetType());
+        WatchModel(card);
+    }
+
+    // Cards and their enchantments receive the same CardPlay in separate callbacks.
+    private static void WatchPlay(Type type)
+    {
+        var method = AccessTools.Method(type, "OnPlay", [typeof(PlayerChoiceContext),typeof(CardPlay)]);
         if (method!=null) method=Declaration(method);
         if (method != null && !method.IsAbstract && WatchedMethods.Add(method))
         {
@@ -43,17 +50,16 @@ internal static class ResourceCapture
                 finalizer: new HarmonyMethod(typeof(ResourceCapture),nameof(CardReturn))));
             Observe(()=>CardCapture.WatchDamageOperations(method));
         }
-        WatchModel(card);
     }
 
-    private static void CardBegin(PlayerChoiceContext __0, CardPlay __1, out (CardPlay? Play, Scope? Frame) __state)
+    private static void CardBegin(AbstractModel __instance,PlayerChoiceContext __0, CardPlay __1, out (CardPlay? Play, Scope? Frame) __state)
     {
         __state = (ExecutingPlay.Value, Frame);
         if (state == null || Current == null) return;
         ExecutingPlay.Value = __1;
         // Generation history only carries the creator player. Keep the actual OnPlay body
         // in the same async source stack as nested relic, power and enchantment hooks.
-        Active.Value = new Scope(__1.Card, __0, Current, Frame);
+        Active.Value = new Scope(__instance, __0, Current, Frame);
     }
     private static void CardReturn((CardPlay? Play, Scope? Frame) __state)
     {
@@ -86,6 +92,7 @@ internal static class ResourceCapture
     {
         Type type = model.GetType();
         if (!WatchedTypes.Add(type)) return;
+        if(model is EnchantmentModel)WatchPlay(type);
         foreach (var reflected in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
         {
             var method=Declaration(reflected);

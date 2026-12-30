@@ -9,9 +9,9 @@ namespace CombatStatistics.UI;
 public sealed partial class DeckView
 {
     private bool showRates;
-    private static string Caption(string kind,decimal amount,bool compact=false,bool rate=false,int? turns=null)
+    private static string MetricTitle(string kind,bool compact=false)
     {
-        string title=kind switch
+        return kind switch
         {
             "damage"=>GameLabels.Damage,
             OrbChannels.Kind=>GameLabels.OrbsChanneled,
@@ -19,15 +19,6 @@ public sealed partial class DeckView
             "summon" when compact=>GameLabels.Summon,
             _=>ReportLabels.MetricName(kind)
         };
-        return title+" "+(ContributionPage.FormatContributionAmount(kind,amount,rate,turns));
-    }
-
-    private string FullSummary(Cell cell)
-    {
-        var summary=string.Join("\n",cell.Summary.Metrics.Select(m=>Caption(m.Kind,m.Amount)));
-        if(!showRates)return summary;
-        string hint=CombatReportOverlay.RateHint(cell.Turns);
-        return summary.Length==0?hint:hint+"\n"+summary;
     }
 
     private void AddMetricButtons(Cell cell)
@@ -62,7 +53,7 @@ public sealed partial class DeckView
             label.Text=ContributionPage.FormatContributionAmount(kind,amount,showRates,cell.Turns);
             ReportMetricBadge.SetIcon(label,MetricPresentation.UtilityMetricIcon(kind,metricBattles,metricPlayer,cell.Row.CardId));
             label.AddThemeStyleboxOverride("normal",plain);
-            button.AccessibilityName=Caption(kind,amount,true,showRates,cell.Turns);
+            button.AccessibilityName=MetricTitle(kind,true)+" "+label.Text;
             string name=kind=="damage"?ModText.Get("chart.totalDamage"):ReportLabels.MetricName(kind);
             string hint=showRates?CombatReportOverlay.RateBasis(name,kind,amount,cell.Turns,
                 temporary:cell.Row.IsTemporary):name;

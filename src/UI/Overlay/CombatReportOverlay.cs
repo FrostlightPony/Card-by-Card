@@ -487,7 +487,6 @@ public sealed partial class CombatReportOverlay
         SetActionIcon(themeToggle,preferences.DarkMode?"sun":"moon",ModText.Get("report.toggleThemeHint"));
         themeToggle.SetPressedNoSignal(preferences.DarkMode);
         heading.Text = "Card by Card";
-        ReportHints.Set(heading,"Card by Card – Combat & Co-op Stats");
         SetActionIcon(close,"close",GameLabels.NativeTerm("timeline","EPOCH_INSPECT.closeButton")+" (Esc)");
         close.Text="Esc";
         close.IconAlignment=HorizontalAlignment.Right;
@@ -505,7 +504,7 @@ public sealed partial class CombatReportOverlay
         button.Icon=ReportIcons.Line(icon);
         button.Text=button.Icon==null?caption:"";
         button.AccessibilityName=caption;
-        ReportHints.Set(button,caption);
+        ReportHints.Set(button,button.Text==caption?"":caption);
     }
 
     internal static Texture2D? UiTexture(string path) => ResourceLoader.Exists("res://"+path)

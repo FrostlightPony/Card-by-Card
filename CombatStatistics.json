@@ -3,7 +3,7 @@
   "name": "Card by Card – Combat & Co-op Stats",
   "author": "Frostlit",
   "description": "Local combat reports with card, player, co-op and relic accolades, per-card damage and Block, team support, run history, and PNG export.",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "min_game_version": "0.111.1",
   "has_dll": true,
   "has_pck": false,

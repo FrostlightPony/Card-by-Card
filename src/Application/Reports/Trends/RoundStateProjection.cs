@@ -16,7 +16,8 @@ internal static class RoundStateProjection
     internal static PlayerVitals? Vitals(BattleReport battle,string owner,int selection)
     {
         var round=battle.Rounds?.Find(r=>r.Number==Number(battle,selection));
-        return (selection>0?round?.StartingVitals:round?.Vitals)?.GetValueOrDefault(owner);
+        if(selection>0)return round?.StartingVitals.GetValueOrDefault(owner);
+        return round?.Vitals.GetValueOrDefault(owner)??battle.Players.Find(p=>p.Id==owner)?.Vitals;
     }
 
     internal static int? HealthLoss(BattleReport battle,string owner,int number)

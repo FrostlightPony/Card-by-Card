@@ -25,7 +25,8 @@ internal static class RouteRewards
                     e.Metric=="goldGained" && relics.Contains(e.Source)));
         var rows=ItemResults(items).ToList();
         foreach(var c in (room?.CardChanges??Enumerable.Empty<CardChangeReport>()).Concat(battle?.CardChanges??Enumerable.Empty<CardChangeReport>()))
-            if(CommandSource.IsAccount(c.PlayerId) && c.RecipientId==player && c.Metric is "deckAdded" or "deckRemoved")
+            if((CommandSource.IsAccount(c.PlayerId) || SourceIdentity.ModId(c.Source)!=null) &&
+                c.RecipientId==player && c.Metric is "deckAdded" or "deckRemoved")
                 rows.Add(new(){Kind=c.Metric=="deckAdded"?"CardsGained":"CardsRemoved",Amount=1,ModelId=c.Card.CardId,
                     UpgradeLevel=c.Card.UpgradeLevel});
         return rows;

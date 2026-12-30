@@ -124,7 +124,7 @@ internal sealed partial class ContributionPage
         var art=row.Card!=null?RecordedCardArt(row.Card.Row,row.Source.Id):UtilityArt(battles,row.Source);
         var content=DetailBody(parent,"sourceDetails",ContributionName(battles,row,withBadges:true),art,
             CardDetails.FaceBadges(row.Card?.Row,battles,row.Source.Owner,row.ReceivedBy==null && row.Commands==null && ReferenceEquals(original,row)?overlay.Accolades.SourceBadge(row):null),
-            row.SharedSources is {Count:>0}?null:row.Source.Id,row.Card?.Row,UtilityProjection.EnchantmentAmount(battles,row.Source));
+            row.SharedSources is {Count:>0}?null:row.Source.Id,row.Card?.Row,EnchantmentSources.For(battles,row.Source)?.Amount);
 
         if(overlay.DeckLinks.revealDeckSource)overlay.DeckLinks.deckSourceDetails=content;
         if(row.ReceivedBy!=null)
@@ -516,18 +516,13 @@ internal sealed class GeneratedCardOrigins
     internal static string EnemyKind(BattleReport battle)=>battle.BattleKind.Length>0?battle.BattleKind:
         GameLabels.ClassifyEncounter("",battle.EncounterId);
 
-    internal void SetHint(Control target,string action="")
+    internal string Hint()
     {
         var names=Sources.Select(s=>FromConsole?s.Commands:s.Name).Distinct().ToList();
-        if(Sources.All(s=>s.MissingCreator))
-        {
-            ReportHints.Set(target,CardEventGroups.Join(action,ModText.Get("cardEvents.generatorUnrecorded")));
-            return;
-        }
+        if(Sources.All(s=>s.MissingCreator))return ModText.Get("cardEvents.generatorUnrecorded");
         string highlighted=string.Join(GameLabels.English?", ":"、",names.Take(2));
         string key=names.Count>2?"cardEvents.createdByOthersCount":"cardEvents.createdByCount";
         string count=GameLabels.CardCount((int)Sources.Sum(row=>row.Total));
-        string hint=FromConsole?ModText.Get("origin.commandCount",count)+"\n"+highlighted:ModText.Get(key,highlighted,count);
-        ReportHints.Set(target,action.Length>0?action+"\n"+hint:hint,accent:highlighted);
+        return FromConsole?ModText.Get("origin.commandCount",count)+"\n"+highlighted:ModText.Get(key,highlighted,count);
     }
 }

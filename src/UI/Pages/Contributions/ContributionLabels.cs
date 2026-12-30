@@ -42,19 +42,6 @@ internal sealed partial class ContributionPage
         return kind=="heal" && hasMaxHp?ModText.Get("badge.restored",value):SummaryValue(kind,value);
     }
 
-    // Only move a base change to the upgrade section if the same provider play
-    // upgraded the same target. Independent growth remains visible on the main row.
-    private static Dictionary<string,decimal>? UpgradeBasis(ContributionSource row)
-    {
-        if(!row.Totals.ContainsKey("cardUpgraded") ||
-            !row.Totals.ContainsKey("cardDamageIncrease") && !row.Totals.ContainsKey("cardBlockIncrease"))return null;
-        static (BattleReport,string,string,string,string,string,string) Key(BattleReport b,CardChangeReport c)=>
-            (b,c.PlayerId,c.Source,c.PlayId,c.RecipientId,c.Card.CardId,c.Card.InstanceId);
-        var upgrades=row.Effects.Where(e=>e.Metric=="cardUpgraded" && e.Change is {} c && c.After>c.Before &&
-            c.PlayId.Length>0 && c.RecipientId.Length>0 && c.Card.InstanceId.Length>0)
-            .Select(e=>Key(e.Battle,e.Change!)).ToHashSet();
-        return row.Effects.Where(e=>e.Metric is "cardDamageIncrease" or "cardBlockIncrease" &&
-                e.Change is {} c && c.After>c.Before && upgrades.Contains(Key(e.Battle,c)))
-            .DistinctBy(e=>e.Change).GroupBy(e=>e.Metric).ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Amount));
-    }
+    private static Dictionary<string,decimal>? UpgradeBasis(ContributionSource row)=>
+        UpgradeOutcomes.Basis(row.Totals,row.Effects);
 }

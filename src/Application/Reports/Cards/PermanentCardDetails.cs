@@ -73,6 +73,11 @@ internal sealed partial class DeckContributions
             part.Row.Plays++;
             if(play.Id.Length>0 && !plays.TryAdd((battle,play.Id),part))plays[(battle,play.Id)]=Unknown();
         }
+        foreach(var (battle,change) in Row.Modifications??[])
+        {
+            var target=Find(battle,"",change.DeckInstanceId,CardIdentity.Definition(change.Card),change.Card.RunInstanceId);
+            if(target!=null)(target.Row.Modifications??=[]).Add((battle,change));
+        }
         for(int i=0;i<Row.DamageDetails.Count;i++)
         {
             var (battle,hit,amount)=Row.DamageDetails[i];

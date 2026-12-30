@@ -543,7 +543,8 @@ internal sealed class RouteNavigation(CombatReportOverlay overlay)
         label.AddThemeFontSizeOverride("font_size",caption.Length==5 && width<86?14:16);
         group.AddChild(label);
         b.AccessibilityName=RouteCaption(stop)+(RoomTitle(stop).Contains(caption,StringComparison.Ordinal)?"":"    "+caption);
-        ReportHints.Set(b,b.AccessibilityName);
+        if(RoomTitle(stop)==caption)ReportHints.WhenClipped(b,label);
+        else ReportHints.Set(b,b.AccessibilityName);
         return b;
     }
 }

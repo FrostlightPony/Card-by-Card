@@ -125,7 +125,7 @@ internal sealed partial class ReportInspection(CombatReportOverlay overlay)
             heading.Caption?.AddThemeFontSizeOverride("font_size",26);
             if(snapshot.RecordedEnergyCost is {Length:>0} cost)
                 CardDetails.AddMetricBadges(heading.Metrics,[("energy",ModText.Get("cardChanges.cardEnergyCost"),cost)],[],"");
-            if((page.Entry.Art??RecordedCardArt(snapshot,snapshot.CardId)) is {} art)
+            if((CardPortrait(snapshot,snapshot.CardId)??page.Entry.Art) is {} art)
             {
                 float w=Math.Min(width-(browse?112:0),Math.Max(100,(maxHeight-120)*1.33f));
                 var picture=RoomPage.RoomImage("InspectionPortrait",art,new(w,w*.75f));

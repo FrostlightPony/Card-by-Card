@@ -54,7 +54,7 @@ internal static class SegmentedBar
             ReportMetricBadge.SetIcon(label,segment.Icon);
             label.Text=segment.Icon==null?$"{segment.Name} ({value}) {share}%":$"{value} ({share}%)";
             label.AddThemeColorOverride("font_color",segment.Color);
-            ReportHints.Set(label.GetParent<Control>(),segment.Name+" · "+value+" ("+share+"%)");
+            ReportHints.Set(label.GetParent<Control>(),segment.Icon==null?"":segment.Name??"");
         }
         return true;
     }
@@ -105,7 +105,7 @@ internal static class SegmentedBar
             string share=percentage.ToString("0.##",CultureInfo.InvariantCulture);
             var item=ReportMetricBadge.Add(legend,"SegmentMetric",segment.Icon,
                 segment.Icon==null?$"{segment.Name} ({value}) {share}%":$"{value} ({share}%)",
-                20,segment.Name+" · "+value+" ("+share+"%)");
+                20,segment.Icon==null?null:segment.Name);
             state.Labels.Add((segmentIndex,item));
             if(legendLead==null)
             {

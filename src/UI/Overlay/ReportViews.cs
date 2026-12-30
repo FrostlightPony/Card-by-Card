@@ -215,10 +215,9 @@ public sealed partial class CombatReportOverlay
         if (!artwork.TryGetValue(key,out var icon) || (icon!=null && !GodotObject.IsInstanceValid(icon)))
         {
             string entry = source[(source.IndexOfAny(['.', ':']) + 1)..];
-            var id = new ModelId(isRelic ? "RELIC" : "CARD", entry);
             try
             {
-                icon = isRelic ? RoomPage.ItemTexture("relic","RELIC."+entry,character) : ModelDb.GetByIdOrNull<CardModel>(id)?.Portrait;
+                icon = isRelic ? RoomPage.ItemTexture("relic","RELIC."+entry,character) : MetricPresentation.RecordedCardArt(null,source);
             }
             catch (Exception ex) { GD.PushWarning("[CombatStatistics] Artwork "+source+": "+ex.Message); }
             if(!GodotObject.IsInstanceValid(icon))icon=null;
@@ -362,7 +361,8 @@ public sealed partial class CombatReportOverlay
         var current = History.viewedArchive==null?ModRuntime.Current:null;
         var battles = viewedBattles.ToList();
         if (current != null && !battles.Any(b => b.Id == current.Id)) battles.Add(current);
-        var stop=Route.UpdateRouteStrip(History.viewedRoute ?? CardCapture.LiveReportRoute(),battles);
+        var route=History.viewedRoute ?? CardCapture.LiveReportRoute();
+        var stop=Route.UpdateRouteStrip(route,battles);
         if(scope==Scope.Act && Route.shownFilterAct<=0)scope=Scope.Floor;
         if(page==Page.Accolades && !Accolades.AwardsEnabled)page=Page.Overview;
         if(page is Page.Acts or Page.Overview or Page.TeamSupport)IndexPlayerSeats(reportSeats,battles);
@@ -419,6 +419,10 @@ public sealed partial class CombatReportOverlay
         {
             selectedPlayer=DefaultReportPlayer(players);
         }
+        // A non-combat room shows the deck on entry, before the room's changes.
+        int through=singleRoom?stop!.Node.Floor-1:range.LastOrDefault()?.Floor??int.MaxValue;
+        deck!.Origins=selectedPlayer!=null && (page==Page.Deck || ContributionPage.IsContributionPage(page))
+            ?new DeckOrigins(route,battles,selectedPlayer,through):null;
         bool moved=Navigation.EnterReportRange(stop,range);
         var destination=Navigation.CurrentRoomView();
         if((moved || previousView!=destination) && Navigation.restoreReportPosition==null)

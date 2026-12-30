@@ -81,6 +81,38 @@ internal sealed partial class DeckContributions(DeckCardRow row)
     internal static bool IsVisibleDeckCard(DeckContributions card) =>
         card.Row.Count>0 && card.Row.Origin is "deck" or "generated";
 
+    // All metrics share the same denominator. Count the originating plays, not
+    // hits, targets, or subsequent plays of a card that this one created.
+    internal IEnumerable<string> PreviewOrder(IEnumerable<string> priority)
+    {
+        var keys=priority.ToList();
+        if(UpgradeOutcomes.Basis(Totals,Effects) is {} basis)
+            keys.RemoveAll(k=>basis.TryGetValue(k,out var part) && part==Totals[k]);
+        if(keys.Count<2 || Row.Played.Count==0 || Row.Played.Count!=Row.Plays)return keys;
+        var plays=Row.Played.Where(p=>p.Play.Id.Length>0).Select(p=>(p.Battle,p.Play.Id)).ToHashSet();
+        if(plays.Count!=Row.Plays)return keys;
+        var covered=new Dictionary<string,HashSet<(BattleReport,string)>>();
+        void Count(string kind,BattleReport battle,string id)
+        {
+            if(!plays.Contains((battle,id)))return;
+            if(!covered.TryGetValue(kind,out var seen))covered[kind]=seen=[];
+            seen.Add((battle,id));
+        }
+        for(int i=0;i<Row.DamageDetails.Count;i++)
+        {
+            var (battle,hit,amount)=Row.DamageDetails[i];
+            if(amount>0)Count("damage",battle,Row.SharePlays?.GetValueOrDefault(i)??hit.PlayId);
+        }
+        foreach(var credit in Row.DamageCredits??[])
+            if(credit.Amount!=0 && (credit.Metric!="bonus" || credit.Hit==null || !Includes(credit.Battle,credit.Hit)))
+                Count(credit.Metric=="triggeredDamage"?"damage":credit.Metric,credit.Battle,credit.Play);
+        foreach(var e in Effects.Where(e=>e.Amount!=0 && !IsDamage(e.Metric)))
+            Count(e.Metric,e.Battle,EffectSource(e,e.Source.Owner).Play);
+        foreach(var e in DamageOutcomes)Count("damage",e.Battle,EffectSource(e,e.Source.Owner).Play);
+        return keys.OrderByDescending(k=>covered.GetValueOrDefault(k)?.Count)
+            .ThenBy(k=>covered.ContainsKey(k) && GeneratedOutcomes.OriginalMetric(k)!=null);
+    }
+
     internal static List<DeckContributions> For(IReadOnlyList<BattleReport> battles,string owner,bool splitGeneratedByCreator=false,bool splitGeneratedBySource=false)
     {
         var cards=DeckProjection.For(battles,owner,exactDefinitions:true,splitGeneratedByCreator:splitGeneratedByCreator,splitGeneratedBySource:splitGeneratedBySource).ToDictionary(r=>r,r=>new DeckContributions(r));

@@ -69,7 +69,7 @@ internal sealed partial class TeamPage
         button.Name="SupportSource_"+MetricNodeKey(e.Source);
         button.SetMeta("source",e.Source);
         button.SetMeta("amount",(double)group.Total);
-        ReportHints.Set(button,hint);
+        ReportHints.SetDetails(button,[new(hint,art)]);
         ReportInspection.BindSourceInspection(button,id,TeamSupportHistory.SourceFace(battle,e),art:art);
     }
 }

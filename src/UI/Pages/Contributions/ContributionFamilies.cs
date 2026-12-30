@@ -165,7 +165,7 @@ internal sealed partial class ContributionPage
         return OriginProvider(row.Origin,Display(battles,peer.Length>0?peer:owner,row.GenerationSource));
     }
 
-    private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback,bool showPlays=false)
+    private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback)
     {
         if(SourceIdentity.ModId(item.Source.Id)!=null)return ModText.Get("source.modMechanic")+"\n"+fallback;
         if(item.SharedSources is {Count:>0} sources)
@@ -183,8 +183,7 @@ internal sealed partial class ContributionPage
         }
         if(row.FamilyOnly)lines.Add(ModText.Get("origin.unassignedHint",DamageName(battles,item.Source.Id,row)));
         if(row.GenerationSource.Length>0)lines.Add(ProviderName(battles,owner,row));
-        if(row.Origin=="generated" && !row.FromConsole && row.Count>0 && row.CountKnown)lines.Add(ModText.Get("origin.effects",row.Count));
-        if(showPlays && row.Plays>0)lines.Add(ModText.Get("origin.plays",row.Plays));
+        if(fallback.Length>0)lines.Add(fallback.Trim());
         if(row.ExternalModel && row.Played.Count>0)
         {
             var first=row.Played[0];
@@ -198,10 +197,10 @@ internal sealed partial class ContributionPage
         if(item.Card?.Row is not {} row || row.FamilyOnly)return;
         string owner=item.Source.Owner;
         var lines=new List<string>();
-        if(row.Origin=="deck" && row.Count==1 && row.FloorAddedToDeck is >0 and var acquired)
+        if(row.Origin=="deck" && row.Count==1)
         {
-            lines.Add(ModText.Get("origin.acquired",acquired));
-            if(row.UpgradeLevel>0 && row.Played.Any(p=>p.Play.Card?.UpgradeLevel<row.UpgradeLevel))
+            if(overlay.deck?.AcquisitionText(row) is {Length:>0} acquisition)lines.Add(acquisition);
+            if(row.FloorAddedToDeck is >0 and var acquired && row.UpgradeLevel>0 && row.Played.Any(p=>p.Play.Card?.UpgradeLevel<row.UpgradeLevel))
             {
                 var upgrades=(overlay.History.viewedRoute??ModRuntime.Route)
                     .Where(n=>n.Floor>=acquired && n.Floor<=battles[^1].Floor && n.Players.Any(p=>p.PlayerId==owner &&

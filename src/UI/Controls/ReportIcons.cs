@@ -148,6 +148,7 @@ internal static class ReportIcons
             "crown"=>"M3 6l5 5 4-8 4 8 5-5-2 11H5Z M6 21h12",
             "shield"=>"M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
             "bolt"=>"M14 2 4 14h7l-1 8 10-13h-7Z",
+            "repeat"=>"M16 2l4 4-4 4 M20 6H8a5 5 0 0 0-5 5v2 M8 22l-4-4 4-4 M4 18h12a5 5 0 0 0 5-5v-2",
             "duo"=>"M9 14l6-5 M10 7a5 5 0 1 0 0 10l2-2 M14 17a5 5 0 1 0 0-10l-2 2",
             "donkey"=>"M8 9Q3 6 5 2q4 2 5 6h4q1-4 5-6 2 4-3 7l1 8q0 5-5 5t-5-5Z M10 12v.5 M14 12v.5 M8 17q4-2 8 0",
             "copy"=>"M15 8H5v13h10z M9 5V3h10v13h-1",

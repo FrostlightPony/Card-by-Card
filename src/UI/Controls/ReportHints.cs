@@ -25,9 +25,16 @@ internal sealed class ReportHints
     private readonly RichTextLabel rich=new() {Name="ReportTooltipStyledText",Visible=false,FitContent=true,ScrollActive=false,
         AutowrapMode=TextServer.AutowrapMode.WordSmart,MouseFilter=Control.MouseFilterEnum.Ignore};
     private readonly VBoxContainer resultBox=new() {Name="ReportTooltipResult",Visible=false,MouseFilter=Control.MouseFilterEnum.Ignore};
-    private readonly Label[] resultLines=[new(),new(),new(),new(),new()];
+    private readonly Label[] resultLines;
     private readonly ColorRect divider=new() {CustomMinimumSize=new Vector2(0,1),MouseFilter=Control.MouseFilterEnum.Ignore};
     internal sealed record Share(string Name,Texture2D? Portrait,string Amount);
+    internal sealed record Detail(string Name,Texture2D? Icon=null,string Value="",bool Harm=false)
+    {
+        public override string ToString()=>Value.Length==0?Name:Name+"  "+Value;
+    }
+    private sealed record Details(IReadOnlyList<Detail> Lines,string Action,Control? Anchor);
+    private static readonly ConditionalWeakTable<Control,Details> details=new();
+    private Details? shownDetails;
     private static readonly ConditionalWeakTable<Control,IReadOnlyList<Share>> shares=new();
     private readonly VBoxContainer shareRows=new() {Name="SupportShares",MouseFilter=Control.MouseFilterEnum.Ignore,Visible=false};
     private IReadOnlyList<Share>? shownShares;
@@ -61,11 +68,12 @@ internal sealed class ReportHints
         content.AddChild(rich);
         content.AddChild(resultBox);
         resultBox.AddThemeConstantOverride("separation",5);
-        for(int i=0;i<resultLines.Length;i++)
+        resultLines=[ReportMetricBadge.Add(resultBox,"ResultTitle",null,"",19),new(),new(),new(),new()];
+        for(int i=1;i<resultLines.Length;i++)
         {
             if(i==4)resultBox.AddChild(divider);
             var line=resultLines[i];
-            line.AddThemeFontSizeOverride("font_size",i==0?19:i==1?22:16);
+            line.AddThemeFontSizeOverride("font_size",i==1?22:16);
             line.MouseFilter=Control.MouseFilterEnum.Ignore;
             line.AutowrapMode=TextServer.AutowrapMode.Off;
             resultBox.AddChild(line);
@@ -135,16 +143,65 @@ internal sealed class ReportHints
         target.SetMeta(ResultKey,parts);
     }
 
+    internal static void SetDetails(Control target,IReadOnlyList<Detail> lines,string action="",bool beside=false,Control? anchor=null)
+    {
+        Set(target,(string.Join("\n",lines)+"\n"+action).Trim(),beside:beside);
+        if(lines.Count>0)details.Add(target,new(lines,action,anchor));
+    }
+
+    private void DrawDetails(Details data,float width,float height)
+    {
+        var font=label.GetThemeFont("font");
+        float remaining=height-66;
+        bool numbers=false;
+        foreach(var item in data.Lines)
+        {
+            bool value=item.Value.Length>0;
+            float available=width-(item.Icon!=null?24:0)-(value?font.GetStringSize(item.Value,fontSize:18).X+20:0);
+            var lines=Wrap(item.Name,font,Math.Max(40,available),17);
+            remaining-=Math.Max(24,lines.Count*font.GetHeight(17))+6;
+            if(remaining<0){shareRows.AddChild(HudRankings.HudText("…",17));break;}
+            if(value && !numbers)
+            {
+                if(shareRows.GetChildCount()>0)
+                    shareRows.AddChild(new ColorRect {Color=ReportPalette.Rule,CustomMinimumSize=new(0,1),MouseFilter=Control.MouseFilterEnum.Ignore});
+                numbers=true;
+            }
+            var row=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
+            row.AddThemeConstantOverride("separation",16);
+            shareRows.AddChild(row);
+            var caption=ReportMetricBadge.Add(row,"DetailName",item.Icon,string.Join("\n",lines),17);
+            caption.GetParent<Control>().SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
+            if(value)
+            {
+                var amount=ReportMetricBadge.Add(row,"DetailValue",null,item.Value,18);
+                amount.AddThemeColorOverride("font_color",item.Harm?ReportPalette.Harm:ReportPalette.Accent);
+            }
+        }
+        if(data.Action.Length>0)
+        {
+            var action=HudRankings.HudText(data.Action,15);
+            action.Name="DetailAction";
+            action.AddThemeColorOverride("font_color",ReportPalette.Muted);
+            shareRows.AddChild(action);
+        }
+    }
+
     internal static void AppendAction(Control target,string action)
     {
         if(action.Length==0)return;
         string current=target.HasMeta(Key)?target.GetMeta(Key).AsString():"";
         if(!current.Contains(action,StringComparison.Ordinal))
+        {
             target.SetMeta(Key,current.Length==0?action:current+"\n"+action);
+            if(details.TryGetValue(target,out var data))
+                details.AddOrUpdate(target,data with {Action=action});
+        }
     }
 
     public static void Set(Control target,string message,bool passive=false,string? accent=null,bool beside=false)
     {
+        details.Remove(target);
         if(beside)target.SetMeta(Beside,true);
         else if(target.HasMeta(Beside))target.RemoveMeta(Beside);
         if(target.HasMeta(ResultKey))target.RemoveMeta(ResultKey);
@@ -185,7 +242,8 @@ internal sealed class ReportHints
     // Resolve the section once per hover. Keep IDs only, since a report refresh replaces its controls.
     private void Locate(Control target)
     {
-        targetBox=anchor=Box(target);
+        targetBox=Box(target);
+        anchor=details.TryGetValue(target,out var info) && info.Anchor is {} area?Box(area):targetBox;
         Control? section=null;
         for(var parent=target.GetParentControl();parent!=null && parent!=report;parent=parent.GetParentControl())
         {
@@ -268,25 +326,27 @@ internal sealed class ReportHints
             Value:target.GetMeta(MetricValue).AsString(),Color:target.GetMeta(MetricColor).AsColor()):default;
         var bounds=viewport.GetVisibleRect();
         shares.TryGetValue(target,out var breakdown);
-        if(!panel.Visible || shownShares!=breakdown || shown!=message || shownAccent!=accent || previousBounds!=bounds.Size ||
+        details.TryGetValue(target,out var rows);
+        if(!panel.Visible || shownShares!=breakdown || shownDetails!=rows || shown!=message || shownAccent!=accent || previousBounds!=bounds.Size ||
             resultBox.Visible!=result || shownMetric!=detail)
         {
             var font=label.GetThemeFont("font");
             float maxWidth=Math.Min(400,Math.Max(20,bounds.Size.X-44));
             int emphasis=accent.Length>0?message.IndexOf(accent,StringComparison.Ordinal):-1;
             resultBox.Visible=result;
-            label.Visible=!resultBox.Visible && emphasis<0;
-            rich.Visible=!resultBox.Visible && emphasis>=0;
+            label.Visible=rows==null && !resultBox.Visible && emphasis<0;
+            rich.Visible=rows==null && !resultBox.Visible && emphasis>=0;
             if(resultBox.Visible)
             {
                 // Wrap at the final font size, independent of the previous tooltip's width.
                 var parts=target.GetMeta(ResultKey).AsStringArray();
+                ReportMetricBadge.SetIcon(resultLines[0],(target as Button)?.Icon??ReportIcons.Line("medal"));
                 for(int i=0;i<resultLines.Length;i++)
                 {
                     var line=resultLines[i];
                     line.Visible=parts[i].Length>0;
                     if(line.Visible)line.Text=string.Join("\n",Wrap(parts[i],line.GetThemeFont("font"),
-                        maxWidth,line.GetThemeFontSize("font_size")));
+                        i==0?maxWidth-28:maxWidth,line.GetThemeFontSize("font_size")));
                 }
                 divider.Visible=resultLines[4].Visible;
             }
@@ -303,7 +363,7 @@ internal sealed class ReportHints
                 label.Text=string.Join("\n",lines);
             }
 
-            else
+            else if(rich.Visible)
             {
                 rich.AddThemeFontOverride("normal_font",font);
                 rich.Clear();
@@ -317,11 +377,13 @@ internal sealed class ReportHints
                 rich.Pop();
                 rich.AddText(message[(emphasis+accent.Length)..]);
             }
-            if(shownShares!=breakdown)
+            if(shownShares!=breakdown || shownDetails!=rows || rows!=null && (!panel.Visible || previousBounds!=bounds.Size))
             {
                 shownShares=breakdown;
+                shownDetails=rows;
                 foreach(var child in shareRows.GetChildren()){shareRows.RemoveChild(child);child.QueueFree();}
-                shareRows.Visible=breakdown!=null;
+                shareRows.Visible=breakdown!=null || rows!=null;
+                if(rows!=null)DrawDetails(rows,maxWidth,bounds.Size.Y);
                 if(breakdown!=null)
                     foreach(var share in breakdown)
                     {

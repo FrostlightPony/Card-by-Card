@@ -64,7 +64,7 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
         }
         // The Lantern Key uses the knight encounter scene in game and ships no event portrait.
         if(eventIllustration==null && id=="EVENT.THE_LANTERN_KEY")
-            eventIllustration=RecordedCardArt(null,"CARD.LANTERN_KEY");
+            eventIllustration=CardPortrait(null,"CARD.LANTERN_KEY");
         return eventIllustration;
     }
 

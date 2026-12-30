@@ -98,12 +98,13 @@ internal sealed partial class OverviewPage
                         "other"=>null,
                         _=>RoomPage.ItemTexture(kind,item.Id,character)
                     };
-                    string hint=name+"  ×"+N(item.Amount)+"\n"+string.Join(", ",item.Floors.Select(RouteNavigation.FloorText));
-                    var row=new HBoxContainer {Name="RewardItem",AccessibilityName=hint,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+                    string hint=string.Join(", ",item.Floors.Distinct().Select(RouteNavigation.FloorText));
+                    var row=new HBoxContainer {Name="RewardItem",AccessibilityName=name+"  ×"+N(item.Amount)+"\n"+hint,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
                     shelf.AddChild(row);
                     var label=ReportSelectionRow.AddTitle(row,name,icon,iconSize:new Vector2(32,28));
                     label.AddThemeFontSizeOverride("font_size",18);
                     ReportHints.Set(row,hint);
+                    ReportHints.WhenClipped(row,label);
                     if(item.Amount!=1)ReportMetricBadge.Add(row,"RewardAmount",null,"×"+N(item.Amount),18,hint);
                 }
             },defaultOpen:itemCount<=10 && items.Count<=6,viewState:overlay.Navigation.RoomFolds(),

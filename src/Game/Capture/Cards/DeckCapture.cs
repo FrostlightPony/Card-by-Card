@@ -28,6 +28,12 @@ internal static class DeckCapture
 {
     internal static void WatchPlayer(Player player,PlayerReport report)=>DeckObservers.Add(new DeckObserver(player,report));
 
+    internal static void RefreshDeck(CardModel card)
+    {
+        foreach(var observer in DeckObservers)
+            if(observer.Owns(card))observer.Snapshot();
+    }
+
     internal static void RefreshTurnDefinitions()
     {
         foreach(var observer in DeckObservers)observer.RecordTurn(refreshDefinitions:true);
@@ -346,6 +352,7 @@ internal static class DeckCapture
         private bool down;
         private List<CardModel> watched = new();
         private readonly Dictionary<string,DeckCardSnapshot> turnFaces=new();
+        internal bool Owns(CardModel card)=>ReferenceEquals(player,card.Owner);
 
         public DeckObserver(Player player, PlayerReport report)
         {

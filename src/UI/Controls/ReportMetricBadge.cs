@@ -62,7 +62,7 @@ internal static class ReportMetricBadge
             pair.AccessibilityName=hint;
             Control target=action is {} button?button:pair;
             if(configureHint!=null)configureHint(target);
-            else ReportHints.Set(target,hint);
+            else if(hint!=value)ReportHints.Set(target,hint);
         }
         return label;
     }
@@ -80,7 +80,7 @@ internal static class ReportMetricBadge
         pair.AccessibilityName=hint;
         Control target=pair.GetParent() is PanelContainer panel && panel.GetChild(0) is Button button?button:pair;
         target.AccessibilityName=hint;
-        ReportHints.Set(target,hover??hint);
+        ReportHints.Set(target,(hover??hint)==value?"":hover??hint);
     }
 
     internal static void SetIcon(Label label,Texture2D? icon)

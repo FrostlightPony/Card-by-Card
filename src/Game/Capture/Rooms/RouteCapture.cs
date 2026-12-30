@@ -38,7 +38,7 @@ internal static partial class RoomCapture
             foreach(var player in __0.Players)
             {
                 string name=player.Creature.Name;
-                var cards=player.Deck.Cards.Select(card=>DeckCapture.SnapshotCard(card,"")).GroupBy(CombatStatistics.Core.CardIdentity.Definition)
+                var cards=player.Deck.Cards.Select(card=>DeckCapture.SnapshotCard(card,DeckCapture.Identity(card).Id)).GroupBy(CombatStatistics.Core.CardIdentity.Definition)
                     .Select(group=>new RoomDeckCard(group.First(),group.Count())).ToList();
                 decks[PlayerId(player)]=new(name,player.Character.Id.ToString(),
                     RunManager.Instance.IsSingleplayerOrFakeMultiplayer || string.IsNullOrWhiteSpace(name),cards);

@@ -29,6 +29,22 @@ internal sealed class UpgradeTransfers(BattleReport battle)
 
 internal static class UpgradeOutcomes
 {
+    // Only move a base change to the upgrade section if the same provider play
+    // upgraded the same target. Independent growth remains visible on the main row.
+    internal static Dictionary<string,decimal>? Basis(IReadOnlyDictionary<string,decimal> totals,IEnumerable<UtilityEffect> effects)
+    {
+        if(!totals.ContainsKey("cardUpgraded") ||
+            !totals.ContainsKey("cardDamageIncrease") && !totals.ContainsKey("cardBlockIncrease"))return null;
+        static (BattleReport,string,string,string,string,string,string) Key(BattleReport b,CardChangeReport c)=>
+            (b,c.PlayerId,c.Source,c.PlayId,c.RecipientId,c.Card.CardId,c.Card.InstanceId);
+        var upgrades=effects.Where(e=>e.Metric=="cardUpgraded" && e.Change is {} c && c.After>c.Before &&
+            c.PlayId.Length>0 && c.RecipientId.Length>0 && c.Card.InstanceId.Length>0)
+            .Select(e=>Key(e.Battle,e.Change!)).ToHashSet();
+        return effects.Where(e=>e.Metric is "cardDamageIncrease" or "cardBlockIncrease" &&
+                e.Change is {} c && c.After>c.Before && upgrades.Contains(Key(e.Battle,c)))
+            .DistinctBy(e=>e.Change).GroupBy(e=>e.Metric).ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Amount));
+    }
+
     // Use the effects already resolved to this particular source row, including created cards and gifts.
     internal static List<UpgradeUse> For(IEnumerable<UtilityEffect> effects,BattleReport? current=null)=>Read(effects
         .Where(e=>e.Metric=="cardUpgraded" && e.Change!=null).Select(e=>(e.Battle,e.Change!)),current);

@@ -16,7 +16,7 @@ internal sealed class SourceResults
     internal sealed record DamageSegment(string Id,decimal Amount,List<DamageShare> Shares);
     internal readonly record struct Result(BattleReport Battle,int? Round,string Metric,string Kind,
         decimal Actual,decimal Credit,string Play,(string Id,string Owner)? Beneficiary=null,
-        IReadOnlyList<DamageShare>? Providers=null,string? Recipient=null)
+        IReadOnlyList<DamageShare>? Providers=null,string? Recipient=null,HitReport? Hit=null)
     {
         internal decimal Value(bool credit)=>credit?Credit:Actual;
     }
@@ -25,6 +25,39 @@ internal sealed class SourceResults
         or "draw" or "energy" or "heal" or "stars" or "summon" or "summonLost" or "petHeal" or "damagePrevented"
         || EffectMetrics.IsGain(metric);
     internal decimal Amount(string metric,bool credit)=>Lines.Where(l=>l.Metric==metric).Sum(l=>l.Value(credit));
+
+    internal IEnumerable<Result> DamageAt(BattleReport? battle,int? round)=>Lines.Where(line=>line.Metric=="damage" &&
+        (battle==null || line.Battle==battle) && (round==null || line.Round==round));
+
+    internal sealed record DamageHit(BattleReport Battle,HitReport Hit,decimal Amount);
+    internal sealed record DamageTerm(decimal Amount,List<DamageHit> Hits);
+    internal sealed record DamageGroup(UtilitySource Effect,List<DamageHit> Hits)
+    {
+        internal decimal Total=>Hits.Sum(h=>h.Amount);
+        internal List<DamageTerm> Terms=>Hits.GroupBy(h=>h.Amount).Select(g=>new DamageTerm(g.Key,g.ToList())).ToList();
+        internal bool ByPlay=>Hits.All(x=>x.Hit.PlayId.Length>0 && x.Hit.Source==x.Hit.Trigger &&
+            x.Battle.Plays.Any(p=>p.Id==x.Hit.PlayId && p.CardId==x.Hit.Source && p.PlayerId==x.Hit.PlayerId));
+        internal bool SeparateTriggers=>Hits.All(x=>SourceIdentity.Known(x.Hit.Trigger) &&
+            x.Hit.Trigger!=x.Hit.Source && x.Hit.TriggerPlayId.Length>0) &&
+            Hits.Select(x=>(x.Battle,x.Hit.TriggerPlayerId,x.Hit.TriggerPlayId)).Distinct().Count()==Hits.Count;
+
+        internal List<DamageGroup> Details(bool byPlay)=>Hits.GroupBy(x=>(x.Battle,x.Hit.Round,Play:byPlay?x.Hit.PlayId:""))
+            .Select(g=>new DamageGroup(Effect,g.ToList())).ToList();
+    }
+
+    // Fold shares from the same physical hit before counting occurrences.
+    // Unlocated amounts cannot be turned into hits or combined with other effects.
+    internal List<DamageGroup> DamageGroups(bool credit,List<BattleReport> battles,BattleReport? battle,int? round)
+    {
+        var lines=DamageAt(battle,round).Where(l=>l.Value(credit)>0).ToList();
+        if(lines.Any(l=>l.Hit==null))return [];
+        var amounts=lines.GroupBy(l=>(l.Battle,Hit:l.Hit!)).ToDictionary(g=>g.Key,g=>g.Sum(l=>l.Value(credit)));
+        // Family members are collected by card, not in the order of the run.
+        return battles.Where(b=>battle==null || b==battle).SelectMany(b=>b.Hits.Select(h=>(Battle:b,Hit:h)))
+            .Where(amounts.ContainsKey).Select(key=>new DamageHit(key.Battle,key.Hit,amounts[key]))
+            .GroupBy(x=>new UtilitySource(x.Hit.PlayerId,x.Hit.Source))
+            .Select(g=>new DamageGroup(g.Key,g.ToList())).ToList();
+    }
 
     // Read the opposite end of each settled transfer. The source ID determines
     // the segment. Each owner appears once, even across multiple kinds of help.
@@ -37,9 +70,8 @@ internal sealed class SourceResults
             var key=(id,owner);
             amounts[key]=amounts.GetValueOrDefault(key)+value;
         }
-        foreach(var line in Lines)
+        foreach(var line in DamageAt(null,null))
         {
-            if(line.Metric!="damage")continue;
             if(credit)
             {
                 var target=line.Beneficiary??(source.Id,source.Owner);
@@ -118,7 +150,7 @@ internal sealed class SourceResults
                 return result;
             }
             void Add(PlayAttribution.Source source,int? round,string metric,string kind,decimal actual,decimal credit,
-                (string Id,string Owner)? beneficiary=null,List<DamageShare>? providers=null,string? recipient=null)
+                (string Id,string Owner)? beneficiary=null,List<DamageShare>? providers=null,string? recipient=null,HitReport? hit=null)
             {
                 // A reference has the provider's identity, but never a card from the
                 // recipient's deck, even if both players played the same definition.
@@ -130,19 +162,22 @@ internal sealed class SourceResults
                 var row=source.Owner==player?lookup?.Invoke(id,source.Play,source.Instance,null)??unknown.GetValueOrDefault((battle,id)):null;
                 var key=new Key(UtilitySource.For(issuer,id,row),row);
                 if(!book.TryGetValue(key,out var results))book[key]=results=new();
-                results.Lines.Add(new(battle,round,metric,kind,actual,credit,source.Play,beneficiary,providers,recipient));
+                results.Lines.Add(new(battle,round,metric,kind,actual,credit,source.Play,beneficiary,providers,recipient,hit));
             }
 
             void Settle(PlayAttribution.Source source,int? round,string metric,decimal amount,decimal bonus,
-                string kind="own",HitReport? hit=null,string? recipient=null)
+                string kind="own",HitReport? settlement=null,string? recipient=null)
             {
+                // Split ownership already includes modifiers. Keep the hit reference
+                // for display while leaving its original allocation untouched.
+                var hit=settlement?.DamageOwners.Count==0?settlement:null;
                 List<DamageShare>? providers=null;
                 void Transfer(PlayAttribution.Source provider,string reason,decimal value)
                 {
                     if(metric=="damage" && CommandSource.Issuer(source.Owner)==player && value>0)
                         (providers??=[]).Add(new(Canonical(provider),CommandSource.Issuer(provider.Owner),value));
                     if(CommandSource.Issuer(provider.Owner)==player)
-                        Add(provider,round,metric,reason,0,value,metric=="damage"?(Canonical(source),CommandSource.Issuer(source.Owner)):null,recipient:recipient);
+                        Add(provider,round,metric,reason,0,value,metric=="damage"?(Canonical(source),CommandSource.Issuer(source.Owner)):null,recipient:recipient,hit:settlement);
                 }
                 void Award(PlayAttribution.Source provider,decimal extra)
                 {
@@ -160,11 +195,11 @@ internal sealed class SourceResults
                 if(amount>bonus && upgrades.Share(source,metric,amount,hit) is {} upgrade)
                     Award(upgrade.Provider,upgrade.Amount);
                 var (target,reason)=PlayAttribution.Resolve(links,source,kind);
-                if(target==source)Add(source,round,metric,reason,amount,amount-bonus,providers:providers,recipient:recipient);
+                if(target==source)Add(source,round,metric,reason,amount,amount-bonus,providers:providers,recipient:recipient,hit:settlement);
                 else
                 {
                     Transfer(target,reason,amount-bonus);
-                    Add(source,round,metric,kind,amount,0,providers:providers,recipient:recipient);
+                    Add(source,round,metric,kind,amount,0,providers:providers,recipient:recipient,hit:settlement);
                 }
             }
 
@@ -180,7 +215,7 @@ internal sealed class SourceResults
                     decimal amount=part?.Amount??damage;
                     covered[key]=covered.GetValueOrDefault(key)+amount;
                     Settle(new(origin.PlayerId,origin.Source,origin.PlayId,origin.SourceInstanceId??""),hit.Round,"damage",amount,0,
-                        CardBreakdown.IsIndirect(hit,origin.Source)?"indirect":"own",part==null?hit:null);
+                        CardBreakdown.IsIndirect(hit,origin.Source)?"indirect":"own",hit);
                 }
                 if(hit.DamageOwners.Count==0)Hit(null);
                 else foreach(var part in hit.DamageOwners)Hit(part);

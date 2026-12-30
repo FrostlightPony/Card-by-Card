@@ -45,7 +45,8 @@ internal sealed class ReportDetailRow
                     label.AutowrapMode=TextServer.AutowrapMode.Off;
                     label.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis;
                 }
-                if(!string.IsNullOrEmpty(hint))ReportHints.Set(label,hint);
+                if(!string.IsNullOrEmpty(hint) && hint!=title)ReportHints.Set(label,hint);
+                else if(aligned)ReportHints.WhenClipped(label);
                 row.AddChild(label);
                 if(titleLimit>0)
                 {

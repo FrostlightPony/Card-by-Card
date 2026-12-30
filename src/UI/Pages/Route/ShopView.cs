@@ -188,7 +188,7 @@ internal sealed partial class RoomPage
             target.AccessibilityDescription=status;
             if(tileAction!=null)
             {
-                action=tileAction.ToggleMode?ModText.Get(tileAction.ButtonPressed?"choice.collapse":"choice.expand"):caption;
+                if(tileAction.ToggleMode)action=ModText.Get(tileAction.ButtonPressed?"choice.collapse":"choice.expand");
                 tileAction.Flat=true;
                 tileAction.MouseDefaultCursorShape=Control.CursorShape.PointingHand;
                 var blank=new StyleBoxEmpty();
@@ -196,13 +196,15 @@ internal sealed partial class RoomPage
                     tileAction.AddThemeStyleboxOverride(style,blank);
                 tile.AddChild(tileAction);
             }
-            if(action.Length>0)
+            if(action.Length>0 || tileAction!=null)
             {
                 var background=frame.BgColor;
                 target.MouseEntered+=()=>frame.BgColor=bought?background.Lerp(ReportPalette.Hover,.4f):ReportPalette.Hover;
                 target.MouseExited+=()=>frame.BgColor=background;
             }
-            ReportHints.Set(target,action.Length>0 && effect.Length>0?action+"\n"+effect:action+effect);
+            if(effect.Length>0 && effect!=caption)
+                ReportHints.SetDetails(target,[new(effect,ItemTexture(offer.Kind,offer.ModelId,character))],action);
+            else ReportHints.Set(target,action);
         }
         if(tileAction?.ToggleMode==true)status=(tileAction.ButtonPressed?"▾ ":"▸ ")+status;
         if(textOption)
@@ -293,22 +295,20 @@ internal sealed partial class RoomPage
             if(offer is ShopPurchase {PriceChanges.Count:>0} receipt)
             {
                 int original=receipt.PriceChanges[0].Before;
-                var changes=string.Join("\n",receipt.PriceChanges.Select(s=>ModelLabel("RELIC",s.Source,s.Source)+"  "+s.Before+" → "+s.After));
+                var changes=receipt.PriceChanges.Select(s=>new ReportHints.Detail(ModelLabel("RELIC",s.Source,s.Source),
+                    ItemTexture("relic",s.Source,character),s.Before+" → "+s.After,s.After>s.Before)).ToList();
+                void ShowChanges(Control target)=>ReportHints.SetDetails(target,changes);
                 string hint=ModText.Get("shop.settledPrice",original,receipt.Price);
-                if(original!=receipt.Price)
-                    hint+="\n"+N(Math.Max(original,receipt.Price))+" − "+N(Math.Min(original,receipt.Price))+
-                        " = "+N(Math.Abs(original-receipt.Price));
-                hint+="\n"+changes;
-                ReportMetricBadge.Add(priceLine,"OriginalPrice",coin,N(original),18,hint);
+                ReportMetricBadge.Add(priceLine,"OriginalPrice",coin,N(original),18,hint,configureHint:ShowChanges);
                 priceLine.AddChild(ShelfText("→",18));
-                ReportMetricBadge.Add(priceLine,"Price",coin,N(receipt.Price),18,hint);
+                ReportMetricBadge.Add(priceLine,"Price",coin,N(receipt.Price),18,hint,configureHint:ShowChanges);
                 if(original!=receipt.Price)
                 {
                     var savings=new HBoxContainer {Alignment=BoxContainer.AlignmentMode.Center};
                     column.AddChild(savings);
                     string metric=original>receipt.Price?"shopSaved":"shopSurcharge";
                     CardDetails.AddMetricBadges(savings,[(metric,MetricName(metric),(original>receipt.Price?"−":"+")+N(Math.Abs(original-receipt.Price)))],[],"",
-                        nodeName:"ShopSavings",explanation:hint);
+                        nodeName:"ShopSavings",configureHint:ShowChanges);
                 }
             }
             else

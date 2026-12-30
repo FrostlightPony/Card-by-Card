@@ -196,7 +196,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             direction.AddThemeConstantOverride("icon_max_width",30);
             direction.CustomMinimumSize=new Vector2(GameLabels.English?174:135,42);
             direction.AccessibilityName=actor==null?label:received?peer+" → "+Member(actor.Id):Member(actor.Id)+" → "+peer;
-            ReportHints.Set(direction,direction.AccessibilityName);
+            if(caption!=direction.AccessibilityName)ReportHints.Set(direction,direction.AccessibilityName);
         }
         if(records.Count==0 && players.Count<=1 && battles.All(b=>b.Players.Count==1))
         {
@@ -252,14 +252,15 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             },horizontalPadding:12,flat:true);
             choices.Add(metric,entry);
             left.AddChild(entry.Root);
-            entry.AddMetric(title,UtilityMetricIcon(SupportIconKey(metric,showReceivedSupport),battles,id),amount,"SupportMetric");
+            var icon=UtilityMetricIcon(SupportIconKey(metric,showReceivedSupport),battles,id);
+            entry.AddMetric(title,icon,amount,"SupportMetric");
             var pick=entry.Action;
             entry.SetSelected(selectedSupportKind==metric);
             pick.Name="Support_"+MetricNodeKey(metric);
             pick.SetMeta("metric",metric);
             pick.SetMeta(showReceivedSupport?"recipient_id":"giver_id",id);
             pick.SetMeta("amount",(double)totals[metric]);
-            ReportHints.Set(pick,SupportExplanation(metric,Member(id)),beside:true);
+            ReportHints.SetDetails(pick,[new(SupportExplanation(metric,Member(id)),icon)],beside:true);
         }
         var relics=own.GroupBy(r=>RelicProjection.Id(r.Battle,id,r.Event.Source))
             .Where(g=>g.Key!=null).OrderBy(g=>Display(battles,id,g.Key!)).ToList();
@@ -434,7 +435,8 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
                     return;
                 }
                 var line=new ReportDetailRow(page,delivered?UtilityCardName(e.Card,subject,e.Card?.UpgradeLevel??0):name,picture,
-                    delivered?null:Show,hint:hint);
+                    delivered?null:Show);
+                ReportHints.SetDetails(line.Target,[new(hint,picture)]);
                 var action=delivered?ActionButton("›",Show,clipText:false):(Button)line.Target;
                 if(delivered)
                 {

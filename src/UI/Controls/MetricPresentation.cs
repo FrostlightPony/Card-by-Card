@@ -3,6 +3,7 @@ using CombatStatistics.Application.Reports;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using CombatStatistics.Core;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
@@ -24,14 +25,17 @@ internal static class MetricPresentation
         metric=="buff" || EffectMetrics.IsAppliedStacks(GeneratedOutcomes.OriginalMetric(metric)??metric)
             ?StackAmount(amount):N(amount);
 
-    internal static string UtilityAmount(string metric,decimal value) => (GeneratedOutcomes.OriginalMetric(metric)??metric) switch
+    internal static string UtilitySign(string metric) => (GeneratedOutcomes.OriginalMetric(metric)??metric) switch
     {
-        var key when EffectMetrics.IsPayment(key) && value>0=>"−"+N(value),
-        var key when EffectMetrics.IsResource(key) && value>0=>"+"+N(value),
-        "energySurcharge" or "starsSurcharge" when value>0=>"+"+N(value),
-        "energySaved" or "starsSaved" or "summonLost" or "goldLost" or "maxHpLost" or "potionSlotsLost" or "deckRemoved" or "drawReduced" when value>0=>"−"+N(value),
-        _=>MetricAmount(metric,value)
+        var key when EffectMetrics.IsPayment(key)=>"−",
+        var key when EffectMetrics.IsResource(key)=>"+",
+        "energySurcharge" or "starsSurcharge"=>"+",
+        "energySaved" or "starsSaved" or "summonLost" or "goldLost" or "maxHpLost" or "potionSlotsLost" or "deckRemoved" or "drawReduced"=>"−",
+        _=>""
     };
+
+    internal static string UtilityAmount(string metric,decimal value) =>
+        value>0 && UtilitySign(metric) is {Length:>0} sign?sign+N(value):MetricAmount(metric,value);
 
     internal static string UtilityMetricName(string kind,List<BattleReport> battles,UtilitySource source)
     {
@@ -51,13 +55,15 @@ internal static class MetricPresentation
         return MetricName(kind);
     }
 
-    internal static string ResourceMetricName(string metric,List<BattleReport> battles)
+    internal static string ResourceMetricName(string metric,List<BattleReport> battles)=>
+        ModText.Get(EffectMetrics.IsPayment(metric)?"metric.resourceSpent":"metric.resourceGained",ResourceName(metric,battles));
+
+    internal static string ResourceName(string metric,List<BattleReport> battles)
     {
         string id=metric[(metric.IndexOf(':')+1)..];
-        var name=CombatStatistics.Game.LiveResources.Name(id) ??
+        return CombatStatistics.Game.LiveResources.Name(id) ??
             battles.Select(b=>b.ResourceNames?.GetValueOrDefault(id)).FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n)) ??
             id[(id.LastIndexOf('/')+1)..];
-        return ModText.Get(EffectMetrics.IsPayment(metric)?"metric.resourceSpent":"metric.resourceGained",name);
     }
 
     internal static string EffectNameForChart(string metric)=>EffectName(metric[(metric.IndexOf(':')+1)..]);
@@ -214,7 +220,23 @@ internal static class MetricPresentation
 
     internal static bool GameCard(CardModel model) => model.GetType().Assembly==typeof(CardModel).Assembly;
 
+    private static readonly ConditionalWeakTable<Texture2D,AtlasTexture> thumbnails=new();
+
+    // The top of a tall portrait contains the subject. Only crop the view used
+    // by lists. Native faces and inspection still read the original texture.
     internal static Texture2D? RecordedCardArt(DeckCardSnapshot? face,string id)
+    {
+        var art=CardPortrait(face,id);
+        if(art==null || art.GetWidth()>=art.GetHeight())return art;
+        return thumbnails.GetValue(art,static texture=>
+        {
+            int width=texture.GetWidth();
+            // The game's landscape portraits are 250 × 190.
+            return new AtlasTexture {Atlas=texture,Region=new Rect2(0,0,width,width*190f/250),FilterClip=true};
+        });
+    }
+
+    internal static Texture2D? CardPortrait(DeckCardSnapshot? face,string id)
     {
         if(face?.DisplayLevel>0)return GameLabels.ArchivedPortrait(face)??RoomPage.ItemTexture("card",id);
         if(face!=null && (face.ExternalModel || face.PortraitHash.Length>0 || face.PortraitPath.Length>0))

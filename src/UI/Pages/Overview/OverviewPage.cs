@@ -407,12 +407,13 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
             line.AddChild(row);
             string amount=N(source.Amount)+"  ("+N(100*source.Amount/totalOutput)+"%)";
             var color=target.Color;
+            bool compact=SplitOverview && overlay.ReportWidth<1050;
             var badge=ReportMetricBadge.Add(line,block?"LeadingSourceBlock":"LeadingSourceDamage",UtilityMetricIcon(key,battles,owner),
-                SplitOverview && overlay.ReportWidth<1050?N(source.Amount):amount,22,MetricName(key)+" "+amount);
+                compact?N(source.Amount):amount,22,compact?MetricName(key)+" "+amount:MetricName(key));
             badge.AddThemeColorOverride("font_color",color);
             host.AddChild(line);
             host.AddChild(SegmentedBar.Create(sources[0].Amount,[new(color,source.Amount,
-                Hint:CardEventGroups.Join(row.Text,MetricName(key)+" "+amount))]));
+                Hint:compact?CardEventGroups.Join(row.Text,MetricName(key)+" "+amount):null)]));
         }
     }
 }

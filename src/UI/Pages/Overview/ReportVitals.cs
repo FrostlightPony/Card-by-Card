@@ -79,7 +79,7 @@ internal sealed partial class OverviewPage
         var text=title+"  "+number;
         label.Text=label.GetParent().GetChild<TextureRect>(0).Visible?number:text;
         label.AccessibilityName=text;
-        ReportHints.Set(target,text,passive:passive);
+        ReportHints.Set(target,label.Text==number?title:"",passive:passive);
     }
 
     private static PlayerVitals? RecordedFloorVitals(RouteNodeReport node,string owner) =>

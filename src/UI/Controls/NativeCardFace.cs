@@ -64,7 +64,7 @@ internal sealed class NativeCardFace(CardModel? model,Texture2D? portrait=null,D
 
     internal static NativeCardFace? Restore(DeckCardSnapshot row)
     {
-        var art=row.ExternalModel?MetricPresentation.RecordedCardArt(row,row.CardId):null;
+        var art=row.ExternalModel?MetricPresentation.CardPortrait(row,row.CardId):null;
         // A translation cannot tell us whether a generated card's values changed.
         if(row.ExternalModel && row.Name.Length>0 && row.DescriptionText.Length>0 &&
             !string.Equals(row.NameLanguage,LocManager.Instance?.Language,StringComparison.OrdinalIgnoreCase))

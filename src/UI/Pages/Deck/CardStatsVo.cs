@@ -70,8 +70,9 @@ internal sealed record CardStatsVo(IReadOnlyList<(string Kind, decimal Amount)> 
         var primary=counts.Length>0?counts.Take(1):triggers.Where(totals.ContainsKey).Take(1);
         var priority=primary.Concat(outcomes.Where(matchingResults.Contains)).Concat(outcomes).Concat(counts.Skip(1)).Concat(triggers)
             .Concat([OrbProjection.SlotsGained,OrbProjection.SlotsLost]);
-        var ordered = priority.Select(m=>m==OrbProjection.Damage?"damage":m).Concat(MetricPriority).Concat(totals.Keys.OrderBy(k=>k,StringComparer.Ordinal)).Distinct()
-            .Where(totals.ContainsKey).OrderBy(k=>IsCost(k,totals[k])).Select(k=>(k,totals[k])).ToArray();
+        var candidates=priority.Select(m=>m==OrbProjection.Damage?"damage":m).Concat(MetricPriority)
+            .Concat(totals.Keys.OrderBy(k=>k,StringComparer.Ordinal)).Distinct().Where(totals.ContainsKey);
+        var ordered=card.PreviewOrder(candidates.OrderBy(k=>IsCost(k,totals[k]))).Select(k=>(k,totals[k])).ToArray();
         return new(ordered, eligibleTurns);
     }
 }

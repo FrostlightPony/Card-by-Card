@@ -225,7 +225,8 @@ internal sealed partial class CardDetails
             Action? open=null;
             if(targetCopies!=null && battle!=null && scope!=null && change.PlayerId.Length>0 &&
                 change.Source!=CommandSource.Id && SourceIdentity.Known(change.Source) &&
-                (change.Source.StartsWith("CARD.",StringComparison.Ordinal) || change.Source.StartsWith("RELIC.",StringComparison.Ordinal)))
+                (change.Source.StartsWith("CARD.",StringComparison.Ordinal) || change.Source.StartsWith("RELIC.",StringComparison.Ordinal) ||
+                    SourceIdentity.ModId(change.Source)!=null))
             {
                 string play=change.SourcePlayId.Length>0?change.SourcePlayId:change.PlayId;
                 open=()=>overlay.Contribution.OpenProvider(scope,new(change.PlayerId,change.Source),battle,play,focusEffect:true);

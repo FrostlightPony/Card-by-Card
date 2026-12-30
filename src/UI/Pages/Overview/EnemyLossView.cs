@@ -145,6 +145,7 @@ internal sealed partial class OverviewPage
                     point.Key==EnemyHealth.EnemyEffect?null:ReportIcons.Metric(point.Key==CommandSource.Id?"command":"unknownSource");
                 var row=new ReportDetailRow(host,point.Label,art,
                     compact:badge!=null,titleLimit:badge==null?0:Math.Clamp((int)(overlay.ReportWidth/3)-350,86,295),afterTitle:badge);
+                if(badge!=null && row.Caption is {} caption)ReportHints.WhenClipped(caption);
                 decimal amount=point.Value.GetValueOrDefault();
                 ReportMetricBadge.Add(row.Metrics,"EnemyHpLoss",ReportIcons.Health("loss"),$"{N(amount)}  ({N(100*amount/total)}%)",18,
                     ModText.Get("enemy.hpLoss"));

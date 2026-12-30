@@ -82,13 +82,16 @@ internal static partial class CardCapture
 
     // The native overloads delegate to one another. Keep the original direct caller
     // only for the supplied cards, until the game confirms the actual pile change.
-    private sealed record ModDelivery(BattleLedger Battle,CardModel[] Cards,string Source,bool Generated,PileType? Destination)
+    private sealed record ModDelivery(BattleLedger? Battle,CardModel[] Cards,string Source,bool Generated,PileType? Destination)
     {
         internal bool Includes(CardModel card)=>System.Array.Exists(Cards,c=>ReferenceEquals(c,card));
     }
     private static readonly AsyncLocal<ModDelivery?> DirectDelivery=new();
 
     internal static string? DirectGeneration(CardModel card)=>DirectDelivery.Value is {Generated:true} delivery &&
+        ReferenceEquals(delivery.Battle,Current) && delivery.Includes(card)?delivery.Source:null;
+
+    private static string? DirectDeckAddition(CardModel card)=>DirectDelivery.Value is {Generated:false,Destination:PileType.Deck} delivery &&
         ReferenceEquals(delivery.Battle,Current) && delivery.Includes(card)?delivery.Source:null;
 
     [HarmonyPatch]
@@ -108,11 +111,14 @@ internal static partial class CardCapture
         {
             __state=DirectDelivery.Value;
             bool generated=__originalMethod.Name!=nameof(CardPileCmd.Add);
-            if(Current is not {} ledger || state==null || !generated && __3!=null || EffectSource()!=null || Trigger()!=null)return;
             PileType? destination=__1 switch {PileType type=>type,CardPile pile=>pile.Type,_=>null};
+            bool deck=!generated && destination==PileType.Deck;
+            if(!deck && (Current==null || state==null) || !generated && __3!=null || EffectSource()!=null || Trigger()!=null)return;
             // Moving an existing card can also settle a search, retrieval or exhaust.
             // Only consider measured moves. A new card entering Exhaust is not a loss.
-            bool Candidate(CardModel card)=>NewCard(card) || !generated && card!=null && LiveCard(card) &&
+            bool Candidate(CardModel card)=>deck
+                ?card!=null && !card.IsCanonical && card.RunState!=null && card.Pile is null or {Type:PileType.None}
+                :NewCard(card) || !generated && card!=null && LiveCard(card) &&
                 (destination==PileType.Exhaust || destination==PileType.Hand && card.Pile?.Type is PileType.Draw or PileType.Discard ||
                     destination==PileType.Draw && card.Pile?.Type==PileType.Discard);
             // Never enumerate a lazy batch ahead of the game.
@@ -125,7 +131,7 @@ internal static partial class CardCapture
             };
             if(!candidate || MechanismCapture.DirectMod(typeof(CardPileCmd),__originalMethod.Name) is not {} source)return;
             CardModel[] cards=__0 switch {CardModel card=>[card],CardModel[] batch=>[..batch],List<CardModel> list=>[..list],_=>[]};
-            DirectDelivery.Value=new(ledger,cards,source,generated,destination);
+            DirectDelivery.Value=new(Current,cards,source,generated,destination);
         }
         private static void Finalizer(ModDelivery? __state)=>DirectDelivery.Value=__state;
     }

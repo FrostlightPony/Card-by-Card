@@ -279,17 +279,17 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
                     table.AddChild(empty);
                     continue;
                 }
-                string hint=member.Name+"  "+ActLabel(act)+"\n"+selected.Name+"  "+N(value);
+                string hint="";
                 if(selected.Key is "perDamage" or "perBlock")
                 {
                     decimal total=selected.Key=="perDamage"?card.Damage:card.Block;
                     string relation=decimal.Round(value,2)==value?" = ":" ≈ ";
-                    hint+="\n"+N(total)+" ÷ "+card.Plays+relation+N(value);
+                    hint=N(total)+" ÷ "+card.Plays+relation+N(value);
                 }
-                else if(selected.Key!="plays")hint+="\n"+ModText.Get("compare.usage",card.Plays);
+                else if(selected.Key!="plays" && card.Plays!=1)hint=ModText.Get("compare.usage",card.Plays);
                 var cell=ActionButton("",()=>OpenActCard(act.Number,faces[row.Index]));
                 cell.Name="ActCard_"+act.Number+"_"+row.Index;
-                cell.AccessibilityName=hint;
+                cell.AccessibilityName=member.Name+"  "+ActLabel(act)+"\n"+selected.Name+"  "+N(value);
                 cell.MouseDefaultCursorShape=Control.CursorShape.PointingHand;
                 cell.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
                 cell.AddThemeStyleboxOverride("normal",idle);

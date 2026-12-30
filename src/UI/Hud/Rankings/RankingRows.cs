@@ -138,7 +138,7 @@ internal sealed partial class HudRankings
             }
             string titleText=block?HudWorkspace.MetricTitle(HudMetric.Absorbed):HudWorkspace.MetricTitle(metric);
             string details=string.Join("\n",hint);
-            ReportHints.Set(row.Open,damage?"":details.Length==0?row.Open.AccessibilityName:details);
+            ReportHints.Set(row.Open,damage?"":details);
             string tip=details;
             if(!damage && (block || details.Length==0))tip=(titleText+"\n"+details).TrimEnd();
             ReportMetricBadge.SetValue(row.Amount,value,titleText+" "+value,tip);
@@ -241,6 +241,7 @@ internal sealed partial class HudRankings
                     overlay.SetOpen(true);
                 });
                 top.AddChild(open);
+                ReportHints.WhenClipped(open);
                 var amount=HudText("",18);amount.Name="Amount";top.AddChild(amount);
                 var meter=ReportMeter.Create("RankBar",3);column.AddChild(meter);
                 keys[key]=row=new(line,open,amount,meter);
@@ -251,8 +252,12 @@ internal sealed partial class HudRankings
             row.Open.Text=title+(entry.Count>1?" ×"+entry.Count:"");
             if(force || row.Open.Icon==null)row.Open.Icon=RecordedCardArt(card,card.CardId);
             row.Open.AccessibilityName=row.Open.Text;
-            string hint=title+"\n"+HudWorkspace.MetricTitle(options.Metric)+"  "+N(entry.Amount)+"\n"+ModText.Get("deck.timesPlayed")+entry.Plays;
-            ReportHints.Set(row.Amount,hint);
+            var hint=new List<ReportHints.Detail>();
+            if(options.Sort is "plays" or "average")
+                hint.Add(new(HudWorkspace.MetricTitle(options.Metric),HudWorkspace.RankingIcon(options.Metric),N(entry.Amount)));
+            if(options.Sort!="plays")
+                hint.Add(new(ModText.Get("sort.plays"),UtilityMetricIcon("plays",[],""),N(entry.Plays)));
+            ReportHints.SetDetails(row.Amount,hint);
             var value=Value(entry);
             row.Amount.Text=value is not {} n?"—":options.Sort switch
             {

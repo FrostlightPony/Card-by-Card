@@ -61,7 +61,7 @@ internal sealed partial class ContributionPage
                 OpenSourceList();
                 SelectContributionSource(member,family:branch?FamilyChoice.For(member,nested:true):null);
                 overlay.DeckLinks.revealDeckSource=true;
-            },hint:branch?null:SourceHint(battles,member,"",showPlays:true));
+            },hint:branch?null:SourceHint(battles,member,""));
             AddResult(row,items,rate?FamilyTurns(battles,items,fight):null);
         });
 
@@ -69,8 +69,8 @@ internal sealed partial class ContributionPage
         {
             if(!sameFace || face.HistoricalOnly || face.FamilyOnly || face.IsFallback)
                 return items.Count>1?FamilyTitle(battles,items).Text:SourceCaption(battles,items[0]);
-            if(deckOnly && !face.FromConsole && items.Count==1 && face.Count==1 && face.FloorAddedToDeck is >0 and var floor)
-                return ModText.Get("origin.acquired",floor);
+            if(deckOnly && items.Count==1 && face.Count==1 && overlay.deck?.AcquisitionText(face) is {Length:>0} acquisition)
+                return acquisition;
             string origin=CaptionOrigin(face,owner);
             string name=(!oneCreator || face.Origin is "combatTransform" or "combatAdded") && face.GenerationSource.Length>0
                 ?ProviderName(battles,owner,face)

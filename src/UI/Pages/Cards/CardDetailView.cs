@@ -33,10 +33,15 @@ internal sealed partial class CardDetails(CombatReportOverlay overlay)
             var hint=explanation;
             string accessible=name.Length==0?metric.Value:name+" "+metric.Value;
             if(!string.IsNullOrEmpty(hint))accessible+="\n"+hint;
+            var icon=UtilityMetricIcon(metric.Kind,battles,owner,provider);
             var label=ReportMetricBadge.Add(host,nodeName??"Metric_"+MetricNodeKey(metric.Kind),
-                UtilityMetricIcon(metric.Kind,battles,owner,provider),metric.Value,20,accessible,open,emphasized:emphasized,
-                configureHint:configureHint??(target=>ReportHints.Set(target,string.IsNullOrEmpty(hint)?name:
-                    name.Length==0?hint:name+"\n"+hint)));
+                icon,metric.Value,20,accessible,open,emphasized:emphasized,configureHint:configureHint??ShowHint);
+            void ShowHint(Control target)
+            {
+                if(string.IsNullOrEmpty(hint) || hint==name || hint==metric.Value)ReportHints.Set(target,name);
+                else if(name.Length==0)ReportHints.SetDetails(target,[new(hint,icon)]);
+                else ReportHints.SetDetails(target,[new(name,icon),new(hint)]);
+            }
             bool harm=EffectMetrics.IsEnemyBenefit(metric.Kind) || CardStatsVo.IsSelfDamage(metric.Kind) || metric.Kind==TeamSupportEvent.ExtraHpLoss;
             label.AddThemeColorOverride("font_color",harm?ReportPalette.Harm:emphasized?ReportPalette.Ink:ReportPalette.Accent);
         }
@@ -53,7 +58,7 @@ internal sealed partial class CardDetails(CombatReportOverlay overlay)
             if(extra!=null)origin.AddChild(extra);
             return origin;
         }
-        if(face.Origin!="deck")return extra;
+        if(face.Origin!="deck" && !face.IsTemporary)return extra;
         var (id,amount)=PermanentDeckIdentity.Enchantment(face);
         if(face.UpgradeLevel<=0 && id.Length==0)return extra;
         var strip=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};

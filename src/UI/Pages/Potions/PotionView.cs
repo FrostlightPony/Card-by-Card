@@ -74,7 +74,7 @@ internal sealed class PotionPage(CombatReportOverlay overlay)
             string name=Display(range,source.Owner,row.Id);
             Control? GiverBadge()=>source.Owner==owner?null:ReportPlayerBadge.Caption(RoomPage.RoomPlayerName(players,source.Owner),
                 overlay.CharacterPortrait(players.Find(p=>p.Id==source.Owner)?.CharacterId??""));
-            string count=row.Count>0?ModText.Get("potions.usedCount",row.Count):ModText.Get("potions.countUnknown");
+            string count=row.Count>0?ModText.Get("chart.potionUses"):ModText.Get("potions.countUnknown");
             var totals=row.Effects.GroupBy(e=>e.Metric).Where(g=>g.Sum(e=>e.Amount)!=0)
                 .OrderBy(g=>CardStatsVo.RelicSummaryOrder(g.Key))
                 .Select(g=>(Kind:g.Key,Name:UtilityMetricName(g.Key,range,source),Value:UtilityAmount(g.Key,g.Sum(e=>e.Amount))))
@@ -127,9 +127,7 @@ internal sealed class PotionPage(CombatReportOverlay overlay)
                             badge.AccessibilityName=ModText.Get("potions.target",target);
                             entry.Metrics.AddChild(badge);
                         }
-                        string hint=ModText.Get("potions.usedCount",use.Count);
-                        if(use.Count!=1)ReportMetricBadge.Add(entry.Metrics,"PotionUseCount",potionIcon,"×"+N(use.Count),20,hint);
-                        else ReportHints.Set(entry.Metrics.GetParent<Control>(),hint);
+                        if(use.Count!=1)ReportMetricBadge.Add(entry.Metrics,"PotionUseCount",potionIcon,"×"+N(use.Count),20,ModText.Get("chart.potionUses"));
                         foreach(var choice in row.Choices.Where(c=>ReferenceEquals(c.Battle,use.Battle) &&
                             use.InstanceId.Length>0 && c.Choice.SourceInstanceId==use.InstanceId))
                             ShowChoice(choice.Battle,choice.Choice);

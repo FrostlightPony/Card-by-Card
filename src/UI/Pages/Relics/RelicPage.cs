@@ -190,11 +190,8 @@ internal sealed partial class RelicPage(CombatReportOverlay overlay)
                 pick.SetMeta("player_id",owner);
                 pick.SetMeta("relic_id",id);
                 var usage=ReportAccolades.RelicUsage(relics[id]);
-                var description=RoomPage.ItemDescription(id);
-                var hint=new List<string>();
-                if(description.Length>0)hint.Add(description);
-                if(usage.Active>0)hint.Add(ModText.Get("accolade.held",usage.Held,usage.Active));
-                if(hint.Count>0)ReportHints.Set(pick,string.Join("\n",hint));
+                if(usage.Active>0)
+                    ReportHints.SetDetails(pick,[new(ModText.Get("accolade.held",usage.Held,usage.Active),icon)]);
                 ReportInspection.BindSourceInspection(pick,id,tile:detailColumn!=null?pick.GetParent<Control>():pick,art:icon,title:name);
                 if(revealRelic && selectedRelic==id)relicToReveal=pick;
 

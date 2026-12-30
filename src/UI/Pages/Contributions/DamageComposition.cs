@@ -121,13 +121,14 @@ internal sealed partial class ContributionPage
             (round==null || s.Round==round)).Sum(s=>s.Amount);
         decimal total=source.Results!=null?Sum(ContributionTrend.TotalDamage):damage?.Total??Sum(ContributionTrend.TotalDamage);
         if((damage==null || source.Results!=null) && byApplication!=null && fight!=null && round is int n)total+=byApplication[fight].Shift(n);
-        if(total<=0)return;
+        // A fully transferred hit still has an actual amount and a known zero credit.
+        if(total<=0 && !(source.Credit && source.Results?.DamageAt(fight,round).Any(l=>l.Actual>0)==true))return;
         decimal direct=source.Results!=null?Sum("damage"):damage?.DirectDamage??Sum("damage"),indirect=total-direct;
         var body=new VBoxContainer {Name="DamageComposition"};
         host.AddChild(body);
         ReportColumns.Heading(body,ModText.Get("navigation.damageBreakdown"),TrendScope(battles,fight,round));
         var icon=UtilityMetricIcon("damage",battles,source.Source.Owner);
-        string result=ModText.Get(rate?"guide.perTurn":"chart.totalDamage");
+        string result=rate?ModText.Get("guide.perTurn"):DamageName(source,battles);
         if(rate && turns is not >0)
         {
             var missing=new ReportDetailRow(body,result,null);
@@ -137,8 +138,21 @@ internal sealed partial class ContributionPage
         decimal Value(decimal amount)=>CardPerformance.Rate(amount,turns)??amount;
         string Format(decimal amount)=>N(Value(amount));
         string? Hint(string label,decimal amount)=>turns is int n?AverageHint(label,amount,n):null;
-        string primary=ModText.Get("chart.directDamage"),secondary=ModText.Get("damage.indirect");
-        if(direct>0 && indirect>0 || rate && source.Family!=null)
+        string primary=ResultName(source,"damage",ModText.Get("chart.directDamage"),battles);
+        string secondary=ResultName(source,ContributionTrend.IndirectDamage,ModText.Get("damage.indirect"),battles);
+        if(source.Results is {} results)
+        {
+            var groups=results.DamageGroups(source.Credit,battles,fight,round);
+            // Some historical totals have no hit ledger. A Doom timeline can
+            // also display an earlier application instead of the payout turn.
+            if(groups.Count>0 && groups.Sum(g=>g.Total)==total &&
+                (round==null || byApplication==null || fight==null || byApplication[fight].Shift(round.Value)==0))
+            {
+                DrawDamageGroups(body,battles,source,groups,icon,total,turns);
+                return;
+            }
+        }
+        if(direct>0 && indirect>0 || total>0 && rate && source.Family!=null)
         {
             DrawSum(body,"DamageCompositionFormula",
                 [(icon,primary,direct),(ReportIcons.Metric("indirectDamage"),secondary,indirect)],
@@ -146,12 +160,100 @@ internal sealed partial class ContributionPage
         }
         else
         {
-            var line=new ReportDetailRow(body,direct>0?primary:secondary,null);
+            string title=source.Results!=null?DamageName(source,battles):direct>0?primary:secondary;
+            var line=new ReportDetailRow(body,title,null);
             ReportMetricBadge.Add(line.Metrics,"DamageCompositionValue",icon,FormatContributionAmount("damage",total,rate,turns),
-                21,Hint(result,total)??result,emphasized:true);
+                21,Hint(title,total),emphasized:true);
         }
-        if(damage==null)return;
+        if(damage==null || source.Results!=null)return;
         var parts=RankParts(battles,source,damage,Format,turns,fight,round);
         if(parts.Count>1 || indirect>0)DrawDamageLegend(body,battles,parts,captions:true);
+    }
+
+    private void DrawDamageGroups(VBoxContainer body,List<BattleReport> battles,ContributionSource row,
+        List<SourceResults.DamageGroup> groups,Texture2D? icon,decimal total,int? turns)
+    {
+        string title=DamageName(row,battles);
+        bool single=groups.Count==1 && groups[0].Hits.Count==1;
+        if(turns is >0 && CardPerformance.Rate(total,turns) is decimal average)
+        {
+            DrawRatio(body,new(icon,N(total),title),TurnTerm(turns.Value),
+                new(icon,N(average),ModText.Get("rates.perTurn")),average);
+        }
+        else if(groups.Count>1 || single && (row.Credit || groups[0].Hits[0].Hit is not {Raw:not null,Steps.Count:>0}))
+        {
+            var line=new ReportDetailRow(body,title,null);
+            ReportMetricBadge.Add(line.Metrics,"DamageCompositionValue",icon,N(total),21,emphasized:true);
+        }
+        if(single)
+        {
+            DrawHitSteps(body,groups[0].Hits[0]);
+            return;
+        }
+        foreach(var group in groups)
+        {
+            string name=Display(battles,group.Effect.Owner,group.Effect.Id);
+            string heading=groups.Count>1 || turns!=null?name:title;
+            if(groups.Any(g=>g.Effect.Id==group.Effect.Id && g.Effect.Owner!=group.Effect.Owner))
+                heading=CardEventGroups.Join(DamageOwner(battles,group.Effect.Owner),heading);
+            var host=new VBoxContainer();
+            body.AddChild(host);
+            var formula=HitSum(host,heading,name,group);
+            if(group.Hits.Count==1)DrawHitSteps(host,group.Hits[0]);
+            if(group.Hits.Count>1)formula.CollapseWhenWrapped(host,summary=>
+            {
+                bool byPlay=group.ByPlay;
+                var rows=group.Details(byPlay);
+                var counts=new List<(string Kind,string Name,string Value)>();
+                if(byPlay)counts.Add(("plays",MetricName("plays"),N(rows.Count)));
+                if(!group.SeparateTriggers)counts.Add(("hitCount",ModText.Get("guide.hits"),N(group.Hits.Count)));
+                var badge=overlay.CardDetails.CardDetailSummary(0,counts,battles,group.Effect.Owner);
+                if(group.SeparateTriggers)
+                    ReportMetricBadge.Add(badge,"DamageTriggerCount",ReportIcons.Line("repeat",ReportPalette.Muted),
+                        N(group.Hits.Count),20,ModText.Get("source.triggers"));
+                ReportMetricBadge.Add(badge,"DamageCompositionValue",icon,N(group.Total),20,emphasized:true);
+                overlay.Section(summary,"calculation",heading,list=>
+                {
+                    bool floors=rows.Any(r=>r.Hits[0].Battle!=rows[0].Hits[0].Battle);
+                    ReportPages.Rows(list,rows,(page,part)=>
+                    {
+                        var first=part.Hits[0];
+                        string label=first.Hit.Round is int r?GameLabels.Turn(r):ModText.Get("damage.unknownRound");
+                        if(byPlay)
+                        {
+                            int number=first.Battle.Plays.TakeWhile(p=>p.Id!=first.Hit.PlayId)
+                                .Count(p=>p.PlayerId==group.Effect.Owner && p.CardId==group.Effect.Id)+1;
+                            label=CardEventGroups.Join(label,ModText.Get("damage.playNumber",number));
+                        }
+                        if(floors)label=CardEventGroups.Join(GameLabels.Floor(first.Battle.Floor),label);
+                        HitSum(page,label,name,part);
+                        if(part.Hits.Count==1)DrawHitSteps(page,first);
+                        else DrawHitModifiers(page,part);
+                    });
+                },defaultOpen:false,viewState:new(),headerRight:badge,local:true).Name="DamageCalculationFold";
+            },DrawHitModifiers(host,group));
+        }
+    }
+
+    private static ReportMetricFormula HitSum(VBoxContainer host,string title,string name,SourceResults.DamageGroup group)
+    {
+        var parts=new List<AmountPart>();
+        CountLabels unit=group.SeparateTriggers
+            ?new(ModText.Get("source.perTrigger"),ModText.Get("source.triggers"))
+            :new(ModText.Get("source.perHit"),ModText.Get("guide.hits"),ReportIcons.Metric("hitCount"));
+        foreach(var part in group.Terms)
+        {
+            int count=part.Hits.Count;
+            var hint=new List<string>{name+"  "+N(part.Amount*count),ModText.Get("damage.hitCount",count)};
+            foreach(var visit in part.Hits.GroupBy(x=>(x.Battle,x.Hit.Trigger,x.Hit.TriggerPlayerId,x.Hit.TargetId)))
+            {
+                var (battle,trigger,owner,target)=visit.Key;
+                string from=trigger!=group.Effect.Id && SourceIdentity.Known(trigger)?Display([battle],owner,trigger)+" → ":"";
+                hint.Add(GameLabels.Floor(battle.Floor)+"  "+from+EnemyVitalsText.Target(battle,target)+"  ×"+visit.Count());
+            }
+            string caption=count==1?ModText.Get("damage.hitNumber",group.Hits.IndexOf(part.Hits[0])+1):"";
+            parts.Add(new(part.Amount,count,caption,string.Join("\n",hint)));
+        }
+        return CompositionSum(host,"DamageCompositionFormula","damage",ReportIcons.Metric("damage"),title,unit,parts);
     }
 }

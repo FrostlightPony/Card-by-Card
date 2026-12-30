@@ -30,6 +30,7 @@ internal static partial class CardCapture
             return;
         }
         if(RoomCapture.DeckChangeSource(card) is {} relic)RoomCapture.SaveDeckChange(relic,card,metric,added?0:1,added?1:0);
+        else if(added && DirectDeckAddition(card) is {} mod)RecordModDeckChange(card,mod,metric,0,1);
         else if(state!=null && Current is {} ledger && Frame?.Model is CardModel source && ReferenceEquals(card.RunState,source.RunState))
         {
             var face=DeckCapture.SnapshotCard(card,DeckCapture.Identity(card).Id);
@@ -238,12 +239,15 @@ internal static partial class CardCapture
         private static int Amount(CardModel card,EnchantmentModel enchantment) =>
             card.Enchantment is {} applied && applied.Id==enchantment.Id ? Math.Max(1,applied.Amount) : 0;
 
-        private static void Prefix(EnchantmentModel __0,CardModel __1,out int? __state) =>
-            __state=ChangesExistingCard(__1) || RoomCapture.DeckChangeSource(__1)!=null ? Amount(__1,__0) : null;
-
-        private static void Postfix(EnchantmentModel __0,CardModel __1,int? __state)
+        private static void Prefix(EnchantmentModel __0,CardModel __1,out (int? Before,string? Mod) __state)
         {
-            if(__state is not int before)return;
+            string? mod=DeckMod(__1,typeof(CardCmd),nameof(CardCmd.Enchant));
+            __state=(mod!=null || ChangesExistingCard(__1) || RoomCapture.DeckChangeSource(__1)!=null ? Amount(__1,__0) : null,mod);
+        }
+
+        private static void Postfix(EnchantmentModel __0,CardModel __1,(int? Before,string? Mod) __state)
+        {
+            if(__state.Before is not int before)return;
             int after=Amount(__1,__0);
             if(after<=before)return;
             Observe(()=>
@@ -251,6 +255,11 @@ internal static partial class CardCapture
                 if(RoomCapture.DeckChangeSource(__1) is {} relic)
                 {
                     DeckProviderChangedCard(relic,__1,"cardEnchanted",before,after,__0.Id.ToString());
+                    return;
+                }
+                if(__state.Mod is {} mod)
+                {
+                    RecordModDeckChange(__1,mod,"cardEnchanted",before,after,__0.Id.ToString());
                     return;
                 }
                 // Some cards finish configuring their new cards after adding them to the hand.

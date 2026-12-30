@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CombatStatistics.Core;
 using Godot;
 using MegaCrit.Sts2.Core.Models;
@@ -79,16 +80,18 @@ internal sealed partial class ReportPotionSlot : PanelContainer
         countLabel.Visible=count>1;
         gained.Visible=potion!=null && acquired;
         spent.Visible=potion!=null && used;
-        string hint=ModText.Get("hud.emptyPotionSlot",slotNumber);
-        if(potion!=null)
+        if(potion==null)
         {
-            hint=potion.Name.Length>0?potion.Name:GameLabels.Name(potion.Id);
-            string description=RoomPage.DescriptionText(potion.Description);
-            if(description.Length>0)hint+="\n"+description;
+            AccessibilityName=ModText.Get("hud.emptyPotionSlot",slotNumber);
+            ReportHints.Set(this,context??"");
+            return;
         }
-        if(!string.IsNullOrEmpty(context))hint+="\n"+context;
-        if(count>1)hint+=" ×"+count;
-        AccessibilityName=hint;
-        ReportHints.Set(this,hint);
+        string name=potion.Name.Length>0?potion.Name:GameLabels.Name(potion.Id);
+        var lines=new List<ReportHints.Detail>{new(name,art.Texture)};
+        string description=RoomPage.DescriptionText(potion.Description);
+        if(description.Length>0 && description!=name)lines.Add(new(description));
+        if(!string.IsNullOrEmpty(context))lines.Add(new(context));
+        AccessibilityName=string.Join("\n",lines)+(count>1?" ×"+count:"");
+        ReportHints.SetDetails(this,lines);
     }
 }

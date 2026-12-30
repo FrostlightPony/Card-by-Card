@@ -156,7 +156,8 @@ internal sealed partial class HistoryPage(CombatReportOverlay overlay)
             ModText.Get("history.archivedReport")+"    "+HistorySeed(ViewedSeed);
         float width=archiveCaption.GetThemeFont("font").GetStringSize(archiveCaption.Text,fontSize:17).X;
         archiveCaption.CustomMinimumSize=new(Math.Min(Mathf.Ceil(width)+4,overlay.ReportWidth*.28f),0);
-        ReportHints.Set(archiveCaption,full);
+        ReportHints.Set(archiveCaption,archiveCaption.Text==full?"":full);
+        ReportHints.WhenClipped(archiveCaption);
     }
 
     internal void ResetArchiveIndex()
@@ -320,7 +321,6 @@ internal sealed partial class HistoryPage(CombatReportOverlay overlay)
             outcomeRow.AddChild(status);
             description.Add(status.Text);
             entry.Action.AccessibilityName=string.Join(" · ",description);
-            ReportHints.Set(entry.Action,string.Join("\n",description));
             if(!managingArchives)continue;
             var size=new Label {Name="ArchiveSize",Text=ArchiveSize(run.Bytes),
                 HorizontalAlignment=HorizontalAlignment.Right,MouseFilter=Control.MouseFilterEnum.Ignore};

@@ -73,7 +73,8 @@ internal sealed partial class TeamPage
                 caption.Icon=CommandSource.IsAccount(peer)?ReportIcons.Metric("command"):overlay.CharacterPortrait(players.Find(p=>p.Id==peer)?.CharacterId??"");
                 caption.ExpandIcon=caption.Icon!=null;
                 caption.AddThemeConstantOverride("icon_max_width",32);
-                ReportHints.Set(caption,direction+"\n"+ModText.Get("team.players"));
+                ReportHints.Set(caption,title==direction?ModText.Get("team.players"):direction+"\n"+ModText.Get("team.players"));
+                ReportHints.WhenClipped(caption);
                 row.AddChild(caption);
                 AddSupportAmount(row,[battle],giver,kind,total,direction,provider.Id,"SupportSubtotal",received:showReceivedSupport);
             }
@@ -100,7 +101,7 @@ internal sealed partial class TeamPage
                         else
                         {
                             var fight=target.Items[0].Battle;
-                            var room=new ReportDetailRow(page,BattleLabel(fight),null,()=>Items(target),hint:BattleLabel(fight));
+                            var room=new ReportDetailRow(page,BattleLabel(fight),null,()=>Items(target));
                             room.Target.Name="SupportRoom";
                             AddSupportAmount(room.Metrics,[fight],giver,kind,target.Total,direction,received:showReceivedSupport);
                         }
