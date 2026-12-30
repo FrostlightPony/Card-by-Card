@@ -13,6 +13,11 @@ public static partial class GameCapture
 
     internal static string SourcePlay(AbstractModel? model)=>PlayId(model as CardModel);
 
+    // An explicit source can act without being played. In that case identify
+    // the exact combat copy or the permanent card bound by the deck snapshot.
+    internal static string? SourceInstance(AbstractModel? source,string play)=>
+        play.Length==0 && source is CardModel {IsCanonical:false} card?Instance(card.DeckVersion??card):null;
+
     // Capture the provider before a price/replay rule consumes its power.
     // Multiple plays may prove one provider but no unique applying play.
     internal static EffectProvider? ResolveProvider(AbstractModel model)

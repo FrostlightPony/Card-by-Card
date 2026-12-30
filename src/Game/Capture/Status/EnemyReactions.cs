@@ -161,6 +161,12 @@ internal static class EnemyReactions
 
     internal static void RecordEnemyBenefit(Creature target,string metric,int delta)
     {
+        if(metric=="enemyBlock" && CommandCapture.Provider("block") is {} command)
+        {
+            RecordEffect(command,CommandSource.Id,"",metric,delta,recipient:EnemyId(target));
+            ModRuntime.Touch();
+            return;
+        }
         if(Frame?.Reaction is not {Active:true} reaction || !ReferenceEquals(target,reaction.Power.Owner))return;
         foreach(var part in BattleLedger.Allocate(reaction.Owners(),delta))
             if(part.PlayerId.Length>0)

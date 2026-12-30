@@ -208,7 +208,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
         if(overlay.selectedPlayer is not {} id)return;
         if(!showReceivedSupport && overlay.Accolades.PlayerBadge(id,overlay.ReportWidth<1200?32:165,'T') is {} titleBadge)
             menu.AddChild(titleBadge);
-        var own=records.Where(r=>showReceivedSupport?r.Event.RecipientId==id && r.Event.GiverId!=id:r.Event.GiverId==id).ToList();
+        var own=records.Where(r=>showReceivedSupport?r.Event.RecipientId==id && CommandSource.Issuer(r.Event.GiverId)!=id:r.Event.GiverId==id).ToList();
         var byKind=own.ToLookup(r=>r.Event.Kind);
         var totals=byKind.ToDictionary(g=>g.Key,g=>g.Sum(r=>r.Event.Amount));
         var metrics=EffectMetrics.TeamKeys(totals.Keys).ToList();
@@ -226,7 +226,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             var other=kind switch {"block"=>"prevented","prevented"=>"block",_=>null};
             var body=new VBoxContainer {Name="SupportBreakdown"};
             var chart=SupportTrend(battles,players,selected,other!=null?byKind[other].ToList():[],id,kind,
-                (rows,filter,clear)=>DrawSupportDetails(body,players,rows,id,kind,filter,clear));
+                (rows,filter,clear)=>DrawSupportDetails(body,players,battles,rows,id,kind,filter,clear));
             distribution.AddChild(chart);
             right.AddChild(body);
         }
@@ -279,9 +279,26 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             },defaultOpen:false,viewState:supportEffectSections);
         }
 
+        var issued=records.Where(r=>r.Event.GiverId==CommandSource.Account(id)).ToList();
+        if(!showReceivedSupport && issued.Count>0)
+            overlay.Section(left,"issuedSupport:"+id,ModText.Get("origin.console"),body=>
+            {
+                foreach(var peer in issued.GroupBy(r=>EffectMetrics.IsEnemyBenefit(r.Event.Kind)?(string?)null:r.Event.RecipientId))
+                {
+                    var (battle,e)=peer.First();
+                    string title=peer.Key!=null?RoomPage.RoomPlayerName(players,peer.Key):
+                        peer.All(r=>r.Battle==battle && r.Event.EnemyId==e.EnemyId) && battle.Enemies.Find(enemy=>enemy.Id==e.EnemyId) is {} target?
+                            EnemyVitalsText.Name(battle,target):GameLabels.Enemies;
+                    var link=new ReportDetailRow(body,title,peer.Key==null?null:
+                        overlay.CharacterPortrait(players.Find(p=>p.Id==peer.Key)?.CharacterId??""),()=>overlay.Contribution.OpenCommand(id));
+                    CardDetails.AddMetricBadges(link.Metrics,peer.GroupBy(r=>r.Event.Kind).Select(g=>
+                        (SupportIconKey(g.Key,false),SupportName(g.Key,battles),MetricAmount(g.Key,g.Sum(r=>r.Event.Amount)))),battles,id);
+                }
+            },local:true,headerIcon:ReportIcons.Metric("command"));
         if(selectedSupportKind==null)
         {
-            Text(left,ModText.Get(showReceivedSupport?"team.noReceivedImpact":"team.noSupportRecorded"),true);
+            if(showReceivedSupport || issued.Count==0)
+                Text(left,ModText.Get(showReceivedSupport?"team.noReceivedImpact":"team.noSupportRecorded"),true);
             return;
         }
         DrawMetric(selectedSupportKind);
@@ -289,9 +306,8 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
 
     private static void DrawSupportLoss(VBoxContainer host,BattleReport battle,TeamSupportEvent loss,string hint)
     {
-        var enemy=battle.Enemies.Find(e=>e.Id==loss.EnemyId);
         var title=CardEventGroups.Join(RouteNavigation.FloorText(battle.Floor),loss.Round>0?GameLabels.Turn(loss.Round):"",
-            enemy!=null?EnemyVitalsText.Name(battle,enemy):ModText.Get("common.unknownSource"));
+            EnemyVitalsText.Target(battle,loss.EnemyId));
         var row=new ReportDetailRow(host,title,null);
         string applied=CardEventGroups.Action(battle,loss.SourcePlayId,loss.Source,loss.GiverId);
         if(applied.Length>0)
@@ -339,7 +355,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             var toggle=overlay.Section(host,PeerKey(owner,peer,kind),RoomPage.RoomPlayerName(players,peer),
                 body=>DrawSupportSources(body,players,rows,owner,kind,peer,open),local:true,
                 defaultOpen:rows.Count>0 && (supportFocus!=null || peer==peers[0]),viewState:supportEffectSections,
-                headerIcon:overlay.CharacterPortrait(players.Find(p=>p.Id==peer)?.CharacterId??""),
+                headerIcon:CommandSource.IsAccount(peer)?ReportIcons.Metric("command"):overlay.CharacterPortrait(players.Find(p=>p.Id==peer)?.CharacterId??""),
                 headerRight:summary,headerTint:ReportPalette.Paper.Lerp(overlay.ReportPlayerColor(peer),.11f));
             toggle.Name=(showReceivedSupport?"ReceivedImpact_":"SupportRecipient_")+peer;
             toggle.SetMeta("giver_id",giver);
@@ -374,7 +390,8 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             var art=UtilityArt([battle],provider);
             string name=face==null?Display([battle],giver,id):ContributionPage.DeliverySourceName(battle,e);
             bool delivered=kind is "cardGiven" or "cardCreated" && subject.Length>0;
-            Action? open=relic!=null?()=>overlay.Relic.OpenRelicDetails(giver,id):
+            Action? open=CommandSource.IsAccount(giver)?()=>overlay.Contribution.OpenCommand(CommandSource.Issuer(giver)):
+                relic!=null?()=>overlay.Relic.OpenRelicDetails(giver,id):
                 id.StartsWith("POTION.",StringComparison.Ordinal)?()=>overlay.Potion.OpenPotionDetails(recipient,new(giver,id)):null;
             Texture2D? icon=null;
             string label="";

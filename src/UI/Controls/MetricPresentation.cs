@@ -78,10 +78,12 @@ internal static class MetricPresentation
         faces.Where(f=>f.ExternalModel).Select(CardIdentity.Definition).Distinct().Skip(1).Any();
 
     internal static bool UnknownCardOrigin(DeckCardRow row) =>
-        row is {Origin:"observed",GeneratedCreator:"",UpgradeLevel:>=0,Plays:>0,FamilyOnly:false};
+        row is {Origin:"observed",GeneratedCreator:"",UpgradeLevel:>=0,Plays:>0,FamilyOnly:false,AllPlaysAttributed:false};
 
     internal static Texture2D? UtilityArt(List<BattleReport> battles,UtilitySource source)
     {
+        if(source.Id==CommandSource.Id)return ReportIcons.Metric("command");
+        if(SourceIdentity.ModId(source.Id)!=null)return ReportIcons.Metric("effects");
         if(!SourceIdentity.Known(source.Id))return ReportIcons.Metric("unknownSource");
         if(source.Id.StartsWith("CARD.",StringComparison.Ordinal))
         {

@@ -8,10 +8,11 @@ internal static class EffectMetrics
 {
     // Per-hit fractions and their aggregate may differ in the last decimal places.
     // A standalone small event has no matching total and must remain visible.
+    internal const decimal RoundingTolerance=0.0000000000001m;
     internal static decimal Uncovered(decimal observed,decimal covered)
     {
         decimal difference=observed-covered;
-        if(covered>0 && Math.Abs(difference)<0.0000000000001m)return 0;
+        if(covered>0 && Math.Abs(difference)<RoundingTolerance)return 0;
         return difference;
     }
 
@@ -35,7 +36,7 @@ internal static class EffectMetrics
     internal static readonly string[] StandardMetrics=["blockGained","blockAbsorbed","blockBonus","blockBonusAbsorbed",
         "damagePrevented","blockRetained","retainedAbsorbed","generated","cardCopied","exhaust","retrieve","returnToDraw","draw","stun","energy","stars","starsSpent","summon",
         "enemyBlock","enemyHeal","summonLost","selfHpLoss","selfDamage","selfDamageUnblocked","heal","cardGiven","legacyPrevented","receivedExhaust","selfExhaust","receivedTransform","cardRetained","receivedGenerated","receivedCard",
-        "cardReplay","cardReplayDecrease","cardReplayed","cardAutoPlayed","cardCostIncrease","cardCostDecrease","cardUpgraded","cardEnchanted","cardTransformed",
+        "cardReplay","cardReplayDecrease","cardReplayed","cardAutoPlayed","cardCostIncrease","cardCostDecrease","cardUpgraded","cardEnchanted","cardAfflicted","cardRemoved","cardTransformed",
         "cardDamageIncrease","cardDamageDecrease","cardBlockIncrease","cardBlockDecrease","cardAimIncrease","enchantmentBlockGrowth",..RuleMetrics];
 
     // The same definitions govern selection, result badges and team projections.

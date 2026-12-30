@@ -71,7 +71,7 @@ public sealed partial class BattleLedger
 
     internal RoundTotals? RoundFor(string player)
     {
-        if(activeRound==null || activeRound.Partial || player.Length==0)return null;
+        if(activeRound==null || activeRound.Partial || player.Length==0 || CommandSource.IsAccount(player))return null;
         if(!activeRound.Players.TryGetValue(player,out var row))activeRound.Players[player]=row=new();
         return row;
     }

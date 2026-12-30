@@ -58,7 +58,8 @@ internal sealed partial class ContributionPage
     {
         if(plot!=null && plot.Category!=category)return;
         var trends=plot?.Host;
-        var samples=plot?.Samples??follow?.Report.Samples()??ContributionTrend.ReadSource(battles,source.Source,source.Card,source.Effects);
+        var samples=plot?.Samples??follow?.Report.Samples()??(source.ReceivedBy!=null?[]:
+            ContributionTrend.ReadSource(battles,source.Source,source.Card,source.Effects));
         if(plot==null && follow==null && source.Results!=null)source.Results.Project(samples,source.Credit);
         else if(plot==null && category==Page.Block && follow==null && source.Block.HasTotal)
             samples.AddRange(BlockContribution.Trend(source.Source,source.Effects));

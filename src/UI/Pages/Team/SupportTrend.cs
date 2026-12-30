@@ -28,6 +28,7 @@ internal sealed partial class TeamPage
         var byRoom=selected.ToLookup(r=>r.Battle,r=>r.Event);
         var comparisons=other.ToLookup(r=>r.Battle,r=>r.Event);
         var icons=players.ToDictionary(p=>p.Id,p=>overlay.CharacterPortrait(p.CharacterId));
+        foreach(var id in members.Where(CommandSource.IsAccount))icons[id]=ReportIcons.Metric("command");
         var axes=new List<ReportChart.Choice>();
         if(battles.Count>1 || missing.Count>0)axes.Add(new("rooms",ModText.Get("chart.rooms"),ReportIcons.Metric("rooms")));
         foreach(var battle in battles.Where(b=>byRoom[b].Any(e=>Round(b,e)>0) || comparisons[b].Any(e=>Round(b,e)>0)))

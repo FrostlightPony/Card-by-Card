@@ -10,7 +10,7 @@ internal readonly record struct EffectOrigin(string PlayerId, string Source, str
     {
         var origin=share is {Trigger.Length:>0} ? From(share) :
             new(share?.PlayerId??hit.PlayerId,share?.Source??hit.Source,share?.PlayId??hit.PlayId,
-                hit.TriggerPlayerId,hit.Trigger,hit.TriggerPlayId);
+                hit.TriggerPlayerId,hit.Trigger,hit.TriggerPlayId,share==null?hit.SourceInstanceId:share.SourceInstanceId);
         return origin.Trigger.Length>0 && origin.TriggerPlayerId.Length==0
             ? origin with { TriggerPlayerId=origin.PlayerId } : origin;
     }
@@ -21,6 +21,6 @@ internal readonly record struct EffectOrigin(string PlayerId, string Source, str
 
     internal static EffectOrigin From(Contribution part,string triggerOwner="",string trigger="",string triggerPlay="") =>
         trigger.Length>0
-            ?new(part.PlayerId,part.Source,part.PlayId,triggerOwner,trigger,triggerPlay)
-            :new(part.PlayerId,part.Source,part.PlayId,part.TriggerPlayerId,part.Trigger,part.TriggerPlayId);
+            ?new(part.PlayerId,part.Source,part.PlayId,triggerOwner,trigger,triggerPlay,part.SourceInstanceId)
+            :new(part.PlayerId,part.Source,part.PlayId,part.TriggerPlayerId,part.Trigger,part.TriggerPlayId,part.SourceInstanceId);
 }

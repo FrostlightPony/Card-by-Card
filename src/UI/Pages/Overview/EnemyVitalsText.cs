@@ -12,8 +12,23 @@ internal static class EnemyVitalsText
     private static string MonsterName(EnemyReport enemy) =>
         CombatReportOverlay.ModelLabel("MONSTER",enemy.ModelId,enemy.Name);
 
-    internal static string Name(BattleReport battle, EnemyReport enemy)
+    // A provider identifies the monster model, not necessarily a particular
+    // enemy. Never give it an instance number or the victim's HP.
+    internal static string Provider(BattleReport battle,string player,string source)
     {
+        if(!source.StartsWith("MONSTER.",System.StringComparison.OrdinalIgnoreCase) &&
+            !source.StartsWith("MONSTER:",System.StringComparison.OrdinalIgnoreCase))
+            return ReportLabels.Display([battle],player,source);
+        var enemy=battle.Enemies.Find(e=>e.ModelId==source || "MONSTER."+e.ModelId==source);
+        return CombatReportOverlay.ModelLabel("MONSTER",source,enemy?.Name??source);
+    }
+
+    internal static string Target(BattleReport battle,string? id)=>
+        Name(battle,battle.Enemies.Find(e=>e.Id==id));
+
+    internal static string Name(BattleReport battle, EnemyReport? enemy)
+    {
+        if(enemy==null)return ModText.Get("common.targetUnrecorded");
         string name=MonsterName(enemy);
         int index=0, count=0;
         foreach(var other in battle.Enemies)
@@ -47,12 +62,11 @@ internal static class EnemyVitalsText
     internal static string ForHit(BattleReport battle, HitReport hit)
     {
         var enemy=battle.Enemies.Find(e=>e.Id==hit.TargetId);
-        string name=enemy==null ? hit.TargetId : Name(battle,enemy);
-        if(name.Length==0)return "";
+        string name=Name(battle,enemy);
         if(hit.TargetHpAfter is int hp && hit.TargetMaxHp is >0)
             return name+(ModText.Get("enemy.afterHit"))+GameLabels.HealthRange(hp,hit.TargetMaxHp.Value);
         if(enemy is {MaxHp:>0})
             return name+(ModText.Get("enemy.lastRecorded"))+Health(enemy);
-        return Missing(name);
+        return enemy==null?name:Missing(name);
     }
 }

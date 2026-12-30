@@ -93,6 +93,21 @@ internal sealed partial class OverviewPage
             if(single!=default)rewards.SetMeta("reward_room",single.Battle?.Id??single.Stop!.Id);
             if(single.Battle is {} fight && overlay.selectedPlayer is {} player)
             {
+                var items=RouteRewards.CommandItems(single.Stop?.Room,fight,player).ToList();
+                if(items.Count>0)overlay.Section(rewardColumn,"roomResults",ModText.Get("room.floorChanges"),
+                    body=>overlay.Rooms.DrawCommandItems(body,items,fight.Players),viewState:overlay.Navigation.RoomFolds());
+                if(fight.Players.Find(p=>p.Id==player)?.Life?.Commands is {Count:>0} changes)
+                    overlay.Section(rewardColumn,"commandLife",GameLabels.Health,body=>
+                    {
+                        foreach(var change in changes)
+                        {
+                            var line=new ReportDetailRow(body,change.Round is int round?GameLabels.Turn(round):
+                                ModText.Get("damage.unknownRound"),null);
+                            overlay.Contribution.CommandLink(line.Metrics,fight,change.Issuer,change.CommandAction?.Command??change.Command,showPlayer:true);
+                            ReportMetricBadge.Add(line.Metrics,"PlayerLifeChange",RoomPage.HealthIcon(),
+                                $"{change.Before} → {change.After}",18);
+                        }
+                    },viewState:overlay.Navigation.RoomFolds());
                 var sources=CardHighlight.Available(fight)?LeadingSources.Read(fight.Entries,player):null;
                 overlay.Section(enemies,"combatSources",ModText.Get("overview.leadingDamageSources"),
                     group=>Detail(()=>DrawLeadingSources(group,null,[fight],player,fight.Entries,sources)),viewState:overlay.Navigation.RoomFolds());
@@ -105,6 +120,10 @@ internal sealed partial class OverviewPage
 
         void DrawRoomEnemies(VBoxContainer group,RouteNavigation.RouteStop? stop,BattleReport? battle)
         {
+            if(stop?.Room.CommandAct is {} act)
+                overlay.Rooms.DrawCommandVisit(group,act,battle?.Players??[],RouteNavigation.ActText(stop.Node.Act));
+            if(stop?.Room.CommandVisit is {} visit)overlay.Rooms.DrawCommandVisit(group,visit,battle?.Players??[]);
+            if(battle?.CommandEnd is {} ended)overlay.Rooms.DrawCommandVisit(group,ended,battle.Players);
             if(battle?.Enemies.Count>0)DrawEnemies(group,battle);
             else if(stop?.Room.MonsterIds.Count>0)
             {

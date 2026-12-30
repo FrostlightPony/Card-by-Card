@@ -67,7 +67,7 @@ internal static class CardPerformance
         if(row.FromConsole)return "console";
         if(row.Origin is "deck" or "combatTransform" or "combatAdded")return row.Origin;
         if(row.GeneratedCreator.StartsWith("transfer:"))return "transfer";
-        if(row.GeneratedCreator=="player:"+owner)return "created";
+        if(row.GeneratedCreator=="player:"+owner || row.GeneratedCreator=="mechanism")return "created";
         if(row.GeneratedCreator.StartsWith("player:"))return "gift";
         return "other";
     }

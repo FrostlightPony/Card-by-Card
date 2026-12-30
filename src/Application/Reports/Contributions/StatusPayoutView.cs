@@ -33,15 +33,15 @@ internal sealed class StatusPayoutView
         hit.TriggerShares is {} triggers?hit.DamageOwners.Concat(triggers):hit.DamageOwners;
 
     internal static bool Matches(BattleReport battle,HitReport hit,Contribution part,string player,string card,DeckCardRow? focus=null)
-        =>Origins(battle,hit,part,player).Any(o=>focus?.Matches(battle,o.Source,o.Play)??(o.Source==card));
+        =>Origins(battle,hit,part,player).Any(o=>focus?.Matches(battle,o.Source,o.Play,o.Instance)??(o.Source==card));
 
-    internal static IEnumerable<(string Source,string Play)> Origins(BattleReport battle,HitReport hit,Contribution part,string player)
+    internal static IEnumerable<(string Source,string Play,string Instance)> Origins(BattleReport battle,HitReport hit,Contribution part,string player)
     {
         if(part.PlayerId==player)
-            yield return (CardBreakdown.CardSource(battle,player,part.Source),part.PlayId);
+            yield return (CardBreakdown.CardSource(battle,player,part.Source),part.PlayId,part.SourceInstanceId??"");
         if(hit.TriggerShares?.Contains(part)==true)yield break;
         var origin=EffectOrigin.FromHit(hit,part);
         if(origin.Trigger.Length>0 && origin.TriggerPlayerId==player)
-            yield return (origin.Trigger,origin.TriggerPlayId);
+            yield return (origin.Trigger,origin.TriggerPlayId,"");
     }
 }

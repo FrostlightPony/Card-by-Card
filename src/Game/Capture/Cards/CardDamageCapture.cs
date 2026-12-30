@@ -167,7 +167,9 @@ internal static partial class CardCapture
             if(Growth.TryGetValue(key,out var previous) && !previous.Rebase(before,after))Growth.Remove(key);
             return;
         }
-        if(!ReferenceEquals(additiveWrite,variable) || after<=before || change is not {PlayerId.Length:>0} || Frame?.Model is not {} model)
+        var model=Frame?.Model;
+        if(!ReferenceEquals(additiveWrite,variable) || after<=before || change is not {PlayerId.Length:>0} ||
+            model==null && SourceIdentity.ModId(change.Source)==null)
         {
             Growth.Remove(key);
             return;

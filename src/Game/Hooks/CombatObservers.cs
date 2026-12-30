@@ -259,9 +259,11 @@ public static partial class GameCapture
                     Current!.Report.Players.Find(p=>p.Id==PlayerId(drawn.Card.Owner))?.DeckTurns is {} turns &&
                     turns.TryGetValue(DeckCapture.Identity(permanent).Id,out var history))
                     history.PlayableDraws++;
-                if (!drawn.FromHandDraw || Frame != null && !ReferenceEquals(TurnResourceCapture.DrawingOpeningHand.Value?.Player, drawn.Card.Owner))
+                if (!drawn.FromHandDraw || CommandCapture.Provider("draw")!=null ||
+                    Frame != null && !ReferenceEquals(TurnResourceCapture.DrawingOpeningHand.Value?.Player, drawn.Card.Owner))
                     ResourceCapture.Resource(drawn.Card.Owner, CardEffect.Draw.Metric, 1);
-                if(!recovering && !drawn.FromHandDraw && Frame?.Model is RelicModel && ReferenceEquals(CardCapture.ExchangingCards.Value,Frame))
+                if(!recovering && (CommandCapture.Provider("draw")!=null ||
+                    !drawn.FromHandDraw && Frame?.Model is RelicModel && ReferenceEquals(CardCapture.ExchangingCards.Value,Frame)))
                     CardCapture.RecordCardChange(drawn.Card,CardEffect.Draw.Metric,0,1);
                 break;
             case OrbChanneledEntry orb:
@@ -313,11 +315,20 @@ public static partial class GameCapture
         bool enemy=EnemySource(source);
         var recipient=entry.Card.Owner;
         var trigger = Trigger();
-        string sourceId=source==null?"UNKNOWN":enemy || player==null?SourceId(source):Register(player,source);
-        Current!.RecordGenerated(enemy || player==null?"":PlayerId(player),sourceId,
-            trigger==null?"":Register(trigger.Owner,trigger),Register(recipient,entry.Card));
-        var generated = Current.Report.GeneratedCards[^1];
-        generated.CreatedByEnemy=enemy;
+        var batch=CardCapture.AddingGenerated.Value;
+        string? mod=source==null && trigger==null && recipient!=null && batch!=null
+            ?CardCapture.DirectGeneration(entry.Card)??MechanismCapture.Resource(recipient,"generated"):null;
+        var generated=new GeneratedCardReport {
+            PlayerId=enemy || player==null?"":PlayerId(player),CreatedByEnemy=enemy,
+            SourceInstanceId=SourceInstance(source,SourcePlay(source)),
+            Source=source==null?mod??"UNKNOWN":enemy || player==null?SourceId(source):Register(player,source),
+            Trigger=trigger==null?"":Register(trigger.Owner,trigger),CardId=Register(recipient,entry.Card),
+            Round=Current!.CurrentRound,Amount=1
+        };
+        // The history notification precedes delivery. A direct mod call only
+        // earns a source on a successful result for this exact instance.
+        if(mod!=null)(batch!.ModCreations??=new(ReferenceEqualityComparer.Instance))[entry.Card]=generated;
+        else Current.RecordGenerated(generated);
         if(recipient==null)return;
         generated.RecipientId = PlayerId(recipient);
         if(entry.Card.RunState!=null)DeckCapture.RunCardIds.GetValue(entry.Card,DeckCapture.NewIdentity);
@@ -329,7 +340,7 @@ public static partial class GameCapture
         else if(entry.Card is SovereignBlade {CreatedThroughForge:true})generated.CreatedThroughForge=true;
         generated.PlayId = source is CardModel ? SourcePlay(source) : PlayId(trigger);
         DeckCapture.WatchGenerated(entry.Card,generated);
-        CardCapture.AddingGenerated.Value?.Created.Add(entry.Card);
+        batch?.Created.Add(entry.Card);
         CardCapture.PrepareGeneratedCost(entry.Card);
     }
 
@@ -435,10 +446,19 @@ public static partial class GameCapture
         }
         string sourceId = player!=null || enemyEffect && source is PowerModel
             ? Register(player,source) : (source==null?"":SourceId(source));
-        if (sourceId.Length == 0) sourceId = dealer?.PetOwner != null ? "PET" : "UNKNOWN";
+        if(sourceId.Length==0)
+            sourceId=enemyEffect && dealer?.Monster is {} attacker?SourceId(attacker):dealer?.PetOwner!=null?"PET":"UNKNOWN";
         var input=pass?.CardInput;
         if(input?.Amount!=calc?.Raw)input=null;
         string owner=player==null?"":PlayerId(player);
+        if(source==null && trigger==null && CommandCapture.Provider("damage") is {} command)
+        {
+            owner=command;
+            sourceId=CommandSource.Id;
+            enemyEffect=false;
+        }
+        else if(source==null && trigger==null && !enemyEffect && pass?.Mechanism is {} mod &&
+            ReferenceEquals(dealer,pass.Dealer) && player!=null)sourceId=mod;
         string sourcePlay=source is CardModel sourceCard?PlayId(sourceCard,pass?.Play):"";
         var growth=input?.Growth;
         var upgrade=input is {Primary:true} && (calc?.Modifiers.Count??12)+(growth==null?0:1)<12
@@ -447,7 +467,7 @@ public static partial class GameCapture
         var record = Current!.RecordHit(owner, EnemyId(enemy), sourceId, triggerId,
             result.BlockedDamage, result.UnblockedDamage, calc?.Raw, calc?.Modified, calc?.Formula ?? "",
             calc?.Complete == true ? calc.Modifiers : null, calc?.Cap, calc?.AvailableFor(result), triggerOwner,
-            sourcePlay,triggerPlay,growth,upgrade);
+            sourcePlay,triggerPlay,growth,upgrade,SourceInstance(source,sourcePlay));
         if(input is {Primary:true})
         {
             record.CardDamageBase=input.Amount-(input.Growth?.Additive??0);

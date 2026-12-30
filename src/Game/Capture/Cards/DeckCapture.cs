@@ -68,6 +68,7 @@ internal static class DeckCapture
     internal sealed record RunCardIdentity(string Id)
     {
         internal string? ConsoleCommand { get; set; }
+        internal CommandVisit? CommandAction {get;set;}
     }
     private static readonly ConditionalWeakTable<object,RunCardIdentity> CaptureSessions = new();
     internal static readonly ConditionalWeakTable<CardModel,RunCardIdentity> RunCardIds = new();
@@ -108,14 +109,17 @@ internal static class DeckCapture
                 var deck=save.Players.FirstOrDefault(p=>p.NetId==player.NetId)?.Deck;
                 if(deck==null || deck.Count!=cards.Count)break;
                 fingerprint??=Fingerprint(deck);
-                (slots??=[]).Add(new(PlayerId(player),fingerprint,i,command));
+                (slots??=[]).Add(new(PlayerId(player),fingerprint,i,command){Action=id.CommandAction});
             }
         }
-        if(slots!=null || ModRuntime.ConsoleDeck!=null)ModRuntime.SetConsoleDeck(slots);
+        var items=CommandInventory.Save(run,save);
+        if(slots!=null || items!=null || ModRuntime.ConsoleDeck!=null || ModRuntime.ConsoleItems!=null)
+            ModRuntime.SetConsoleDeck(slots,items);
     }
 
     internal static void RestoreConsoleDeck(IRunState run)
     {
+        if(ModRuntime.ConsoleItems is {Count:>0} items)CommandInventory.Restore(run,items);
         if(ModRuntime.ConsoleDeck is not {Count:>0} slots)return;
         foreach(var player in run.Players)
         {
@@ -126,7 +130,10 @@ internal static class DeckCapture
             {
                 if(entry.PlayerId!=owner || entry.Slot<0 || entry.Slot>=cards.Count)continue;
                 fingerprint??=Fingerprint(cards.Select(c=>c.ToSerializable()).ToList());
-                if(fingerprint==entry.DeckFingerprint)Identity(cards[entry.Slot]).ConsoleCommand=entry.Command;
+                if(fingerprint!=entry.DeckFingerprint)continue;
+                var identity=Identity(cards[entry.Slot]);
+                identity.ConsoleCommand=entry.Command;
+                identity.CommandAction=entry.Action;
             }
         }
     }
@@ -134,13 +141,13 @@ internal static class DeckCapture
     [HarmonyPatch(typeof(CardConsoleCmd),nameof(CardConsoleCmd.Process))]
     private static class ConsoleAddition
     {
-        private static void Postfix(string[] __1,CmdResult __result)
+        private static void Postfix(Player __0,string[] __1,CmdResult __result)
         {
             if(__result.success && __result.task is Task<CardPileAddResult> addition && __1.Length>0)
-                Record(addition,Current,"card "+string.Join(" ",__1.Take(2)));
+                Record(addition,Current,CommandCapture.Action(__0,"card",__1,2));
         }
 
-        private static async void Record(Task<CardPileAddResult> addition,BattleLedger? battle,string command)
+        private static async void Record(Task<CardPileAddResult> addition,BattleLedger? battle,CommandVisit action)
         {
             CardPileAddResult result;
             try { result=await addition; }
@@ -149,9 +156,22 @@ internal static class DeckCapture
             Observe(()=>
             {
                 // Use the actual delivered instance, including any native replacement.
-                RunCardIds.GetValue(card,NewIdentity).ConsoleCommand=command;
+                var identity=RunCardIds.GetValue(card,NewIdentity);
+                identity.ConsoleCommand=action.Command;
+                identity.CommandAction=action;
                 if(result.targetPile==PileType.Deck)
                 {
+                    var face=SnapshotCard(card,identity.Id);
+                    var added=new CardChangeReport {PlayerId=CommandSource.Account(action.Issuer),CommandAction=action,
+                        Source=CommandSource.Id,RecipientId=PlayerId(card.Owner),Card=face,Origin="deck",Metric="deckAdded",
+                        After=1,DeckInstanceId=identity.Id};
+                    if(battle!=null && Current==battle && !battle.Report.Completed && state!=null)
+                    {
+                        added.Round=battle.CurrentRound??0;
+                        battle.Report.CardChanges.Add(added);
+                        ModRuntime.Touch();
+                    }
+                    else if(card.RunState is {} run)RoomCapture.SaveRoomEffect(run,r=>r.CardChanges.Add(added));
                     // ContentsChanged can have run before the command completed.
                     foreach(var observer in DeckObservers)observer.Snapshot();
                     return;
@@ -167,7 +187,11 @@ internal static class DeckCapture
                     battle.Report.GeneratedCards.Add(delivery);
                     WatchGenerated(card,delivery);
                 }
-                else if(delivery.Card!=null)delivery.Card.ConsoleCommand=command;
+                else if(delivery.Card!=null)
+                {
+                    delivery.Card.ConsoleCommand=action.Command;
+                    delivery.Card.CommandAction=action;
+                }
                 // The command can omit the default pile. Record the actual destination before later moves.
                 delivery.ConsolePile=result.targetPile.ToString();
                 ModRuntime.Touch();
@@ -262,7 +286,7 @@ internal static class DeckCapture
     {
         var identity=instanceId.Length>0 && card.RunState!=null?Identity(card):null;
         var face = new DeckCardSnapshot { CardId = card.Id.ToString(), InstanceId = instanceId,
-            RunInstanceId = identity?.Id??"", ConsoleCommand=identity?.ConsoleCommand,
+            RunInstanceId = identity?.Id??"", ConsoleCommand=identity?.ConsoleCommand, CommandAction=identity?.CommandAction,
             FloorAddedToDeck = card.FloorAddedToDeck,
             NameLanguage = LocManager.Instance?.Language ?? "", ExternalModel = card.GetType().Assembly != typeof(CardModel).Assembly,
             Type = card.Type.ToString(), UpgradeLevel = card.CurrentUpgradeLevel };
@@ -422,6 +446,8 @@ internal static class DeckCapture
             if(Current is {Report.Completed:false} ledger && report.Life is {} life)
             {
                 life.Lost+=Math.Max(0,before-Math.Max(0,after));
+                if(CommandCapture.HealthChange(before,after) is ({} issuer,{} kind) && kind!="heal")
+                    (life.Commands??=[]).Add(new(issuer,kind,ledger.CurrentRound,before,after){CommandAction=CommandCapture.Execution});
                 if(down && before<=0 && after>0)
                 {
                     down=false;

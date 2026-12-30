@@ -45,8 +45,13 @@ internal static partial class CardCapture
                     ModRuntime.Touch();
                     return;
                 }
-                var change=LiveCard(card)?RecordCardChange(card,metric+(after>before?"Increase":"Decrease"),
-                    before,after,subject:__instance.Name,source:source):null;
+                // The upgrade receipt already contains this exact before/after pair.
+                bool upgrade=ReferenceEquals(upgrading,card) &&
+                    (CommandCapture.Provider("cardUpgraded")!=null || MechanismCapture.CardChange(card)!=null);
+                string? mod=source==null && !upgrade && Trigger()==null && LiveCard(card) && MechanismCapture.CardChange(card)==null?
+                    MechanismCapture.DirectMod(typeof(DynamicVar),"set_BaseValue"):null;
+                var change=!upgrade && LiveCard(card)?RecordCardChange(card,metric+(after>before?"Increase":"Decrease"),
+                    before,after,subject:__instance.Name,source:source,mechanism:mod):null;
                 TrackWrite(card,__instance,before,after,change);
                 if(change!=null && change.Origin=="generated")DeckCapture.SnapshotGenerated(card);
             });

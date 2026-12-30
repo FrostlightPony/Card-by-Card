@@ -29,7 +29,7 @@ internal static class PlayAttribution
                 // Earlier archives do not distinguish a forged creation from
                 // another creation by the same effect. Keep its base unassigned.
                 var provider=legacyForges?.Contains((creator,g.Source))==true && g.CopiedFrom==null
-                    ?new Source(creator,"UNKNOWN",""):new Source(creator,g.Source,g.PlayId);
+                    ?new Source(creator,"UNKNOWN",""):new Source(creator,g.Source,g.PlayId,g.SourceInstanceId??"");
                 if(!links.TryAdd(playKey,new(provider,Kind(g))))conflicts.Add(playKey);
             }
         foreach(var key in conflicts)links.Remove(key);

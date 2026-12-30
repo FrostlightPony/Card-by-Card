@@ -17,6 +17,18 @@ internal static partial class CardCapture
     internal static void DeckMembership(CardModel card,bool added)
     {
         string metric=added?"deckAdded":"deckRemoved";
+        if(!added && CommandCapture.Provider("remove_card") is {} account)
+        {
+            if(state!=null && Current?.Report.Completed==false)RecordCardChange(card,metric,1,0);
+            else if(card.RunState is {} run)
+            {
+                var face=DeckCapture.SnapshotCard(card,DeckCapture.Identity(card).Id);
+                RoomCapture.SaveRoomEffect(run,room=>room.CardChanges.Add(new() {PlayerId=account,Source=CommandSource.Id,
+                    CommandAction=CommandCapture.For(account),
+                    RecipientId=PlayerId(card.Owner),Origin="deck",DeckInstanceId=face.InstanceId,Card=face,Metric=metric,Before=1}));
+            }
+            return;
+        }
         if(RoomCapture.DeckChangeSource(card) is {} relic)RoomCapture.SaveDeckChange(relic,card,metric,added?0:1,added?1:0);
         else if(state!=null && Current is {} ledger && Frame?.Model is CardModel source && ReferenceEquals(card.RunState,source.RunState))
         {
@@ -53,6 +65,43 @@ internal static partial class CardCapture
 
     private static bool ChangesExistingCard(CardModel card) =>
         CanRecordCardChange(card) && !ReferenceEquals(Frame?.Model,card);
+
+    [HarmonyPatch(typeof(CardModel),"AfflictInternal")]
+    private static class CommandAffliction
+    {
+        private static void Prefix(CardModel __instance,out (DeckCardSnapshot? Face,string? Id,int Amount) __state)
+        {
+            DeckCardSnapshot? before=null;
+            if(CommandCapture.Provider("cardAfflicted")!=null && LiveCard(__instance))
+                Observe(()=>before=DeckCapture.SnapshotCard(__instance));
+            __state=before==null?default:(before,__instance.Affliction?.Id.ToString(),__instance.Affliction?.Amount??0);
+        }
+        private static void Postfix(CardModel __instance,(DeckCardSnapshot? Face,string? Id,int Amount) __state)
+        {
+            if(__state.Face!=null && __instance.Affliction is {} effect)
+                Observe(()=>RecordCardChange(__instance,"cardAfflicted",__state.Id==SourceId(effect)?__state.Amount:0,
+                    Math.Max(1,effect.Amount),__state.Face,SourceId(effect)));
+        }
+    }
+
+    [HarmonyPatch(typeof(CardPileCmd),nameof(CardPileCmd.RemoveFromCombat),[typeof(CardModel),typeof(bool)])]
+    private static class CommandRemoval
+    {
+        private static void Prefix(CardModel __0,out DeckCardSnapshot? __state)
+        {
+            DeckCardSnapshot? before=null;
+            if(CommandCapture.Provider("remove_card")!=null && LiveCard(__0))
+                Observe(()=>before=DeckCapture.SnapshotCard(__0));
+            __state=before;
+        }
+        private static async void Postfix(CardModel __0,DeckCardSnapshot? __state,System.Threading.Tasks.Task __result)
+        {
+            if(__state==null)return;
+            var ledger=Current;
+            try {await __result;}catch{return;}
+            if(Current==ledger && !LiveCard(__0))Observe(()=>RecordCardChange(__0,"cardRemoved",1,0,__state));
+        }
+    }
 
     // Rewards and shops may modify many offers. Credit only the actual card inserted into the permanent deck.
     private sealed record DeckOfferChange(AbstractModel Source,string Metric,int Before,int After,string Subject,
@@ -150,7 +199,8 @@ internal static partial class CardCapture
             if(level!=null)Observe(()=>
             {
                 sample=new(__instance);
-                if(RoomCapture.DeckChangeSource(__instance)!=null)
+                if(CommandCapture.Provider("cardUpgraded")!=null)deck=DeckCapture.SnapshotCard(__instance);
+                else if(RoomCapture.DeckChangeSource(__instance)!=null)
                     deck=DeckCapture.SnapshotCard(__instance,DeckCapture.Identity(__instance).Id);
             });
             __state=new(upgrading,level,sample,deck);
@@ -171,7 +221,7 @@ internal static partial class CardCapture
                             Observe(()=>upgrade=sample.Finish(original,DeckCapture.SnapshotCard(__instance,original.InstanceId),__instance));
                         DeckProviderChangedCard(relic,__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel,upgrade:upgrade);
                     }
-                    else if(RecordCardChange(__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel) is {} change &&
+                    else if(RecordCardChange(__instance,"cardUpgraded",before,__instance.CurrentUpgradeLevel,__state.Deck) is {} change &&
                         __state.Sample is {} previous)
                     {
                         var after=new UpgradeSample(__instance);
@@ -240,7 +290,8 @@ internal static partial class CardCapture
         }
         if(!PendingTransforms.TryGetValue(replacement,out var pending))return;
         PendingTransforms.Remove(replacement);
-        if(ReferenceEquals(pending.Ledger,Current) && ReferenceEquals(original,pending.Original) && CanRecordCardChange(replacement))
+        if(ReferenceEquals(pending.Ledger,Current) && ReferenceEquals(original,pending.Original) &&
+            (CanRecordCardChange(replacement) || LiveCard(replacement) && MechanismCapture.CardChange(original)!=null))
             RecordCardChange(replacement,"cardTransformed",0,1,pending.Face,original:original);
     }
 }

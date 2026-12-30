@@ -10,7 +10,8 @@ namespace CombatStatistics.UI;
 internal static class CardEventGroups
 {
     internal static string Join(params string[] parts)=>string.Join("  ",parts.Where(p=>p.Length>0));
-    internal static string Player(BattleReport battle,string id)=>battle.Players.Find(p=>p.Id==id) is {} who ?
+    internal static string Player(BattleReport battle,string id)=>CommandSource.IsAccount(id)?
+        RoomPage.RoomPlayerName(battle.Players,id):battle.Players.Find(p=>p.Id==id) is {} who ?
         CombatReportOverlay.PlayerLabel(who):id;
 
     internal static string Action(BattleReport battle,string playId,string card,string owner,bool compact=false)
@@ -56,18 +57,10 @@ internal static class CardEventGroups
     {
         if(generation.Card?.FromConsole==true)return CommandOrigin(generation.ConsolePile);
         if(SourceIdentity.Known(generation.Source))
-        {
-            if(generation.Source.StartsWith("MONSTER.",StringComparison.OrdinalIgnoreCase) ||
-                generation.Source.StartsWith("MONSTER:",StringComparison.OrdinalIgnoreCase))
-            {
-                var enemy=battle.Enemies.Find(e=>e.ModelId==generation.Source || "MONSTER."+e.ModelId==generation.Source);
-                return CombatReportOverlay.ModelLabel("MONSTER",generation.Source,enemy?.Name??generation.Source);
-            }
-            return ReportLabels.Display([battle],generation.PlayerId,generation.Source);
-        }
+            return EnemyVitalsText.Provider(battle,generation.PlayerId,generation.Source);
         if(GeneratedCardHistory.CreatorGroup(generation)=="enemy")return GameLabels.Enemies;
         if(battle.Players.Any(player=>player.Id==generation.PlayerId))return Player(battle,generation.PlayerId);
-        return ModText.Get("common.unknownSource");
+        return ModText.Get("cardEvents.generatorUnrecorded");
     }
 
     private static string GenerationNote(BattleReport battle,ExhaustReport item,string owner)
@@ -107,7 +100,8 @@ internal static class CardEventGroups
             {
                 var e=copies.First().Event;
                 string reason=e.Reason=="ethereal"?GameLabels.Ethereal:e.Reason=="self"?ModText.Get("cardEvents.selfExhaust"):"";
-                yield return new(key.Battle,key.PlayId,key.Source,key.SourcePlayerId,key.Trigger,key.TriggerPlayerId,Join(turn,pile,people),
+                string when=e.Reason=="ethereal" && turn.Length>0?ModText.Get("cardEvents.turnEnd",turn):turn;
+                yield return new(key.Battle,key.PlayId,key.Source,key.SourcePlayerId,key.Trigger,key.TriggerPlayerId,Join(when,pile,people),
                     e.CardId,e.UpgradeLevel,e.Card,copies.Count(),Join(reason,copies.Key.Generated));
             }
         }

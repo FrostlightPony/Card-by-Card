@@ -17,11 +17,12 @@ public sealed partial class BattleLedger
         IReadOnlyList<Contribution>? portions = null,string playId="", string triggerPlayId="", string triggerPlayerId="",
         IReadOnlyList<Contribution>? bonuses=null,int orbActivationId=0) =>
         RecordBlockGain(target,playerId,source,trigger,gained,portions,playId,triggerPlayId,triggerPlayerId,
-            bonuses,orbActivationId,null,EffectTiming.Unspecified);
+            bonuses,orbActivationId,null,EffectTiming.Unspecified,null);
 
     internal void RecordBlockGain(string target,string playerId,string source,string trigger,decimal gained,
         IReadOnlyList<Contribution>? portions,string playId,string triggerPlayId,string triggerPlayerId,
-        IReadOnlyList<Contribution>? bonuses,int orbActivationId,IReadOnlyList<Contribution>? powerOrigins,EffectTiming timing)
+        IReadOnlyList<Contribution>? bonuses,int orbActivationId,IReadOnlyList<Contribution>? powerOrigins,EffectTiming timing,
+        string? recipient=null,string? sourceInstanceId=null)
     {
         if (gained <= 0) return;
         var bonusPool=Balance(target,BlockBonusPool);
@@ -31,18 +32,18 @@ public sealed partial class BattleLedger
             {
                 baseBlock-=part.Amount;
                 AddPart(bonusPool,part.PlayerId,part.Source,part.Amount,trigger,triggerPlayerId,part.EffectSource,
-                    part.PlayId,triggerPlayId);
-                Add(part.PlayerId,part.Source,trigger,"blockBonus",part.Amount,triggerPlayerId,part.PlayId,triggerPlayId);
+                    part.PlayId,triggerPlayId,command:part.CommandAction);
+                Add(part.PlayerId,part.Source,trigger,"blockBonus",part.Amount,triggerPlayerId,part.PlayId,triggerPlayId,recipient:recipient,command:part.CommandAction);
             }
         AddPart(bonusPool,"","",baseBlock);
         var activation=OrbHistory.Activation(Report,orbActivationId);
         if(activation!=null)activation.BlockGained+=gained;
         var shield=Balance(target,BlockPool);
-        void Credit(string giver,string origin,decimal amount,string originPlay,string cause,string causeOwner,string causePlay)
+        void Credit(string giver,string origin,decimal amount,string originPlay,string cause,string causeOwner,string causePlay,string? instance,CommandVisit? command=null)
         {
             AddPart(shield,giver,origin,amount,cause,causeOwner,playId:originPlay,triggerPlayId:causePlay,
-                orbActivationId:activation?.Id??0);
-            Add(giver,origin,cause,"blockGained",amount,causeOwner,originPlay,causePlay,timing);
+                orbActivationId:activation?.Id??0,command:command,sourceInstanceId:instance);
+            Add(giver,origin,cause,"blockGained",amount,causeOwner,originPlay,causePlay,timing,recipient,instance,command);
         }
         if(powerOrigins is {Count:>0} && powerOrigins.Any(part=>part.Amount>0))
         {
@@ -51,32 +52,36 @@ public sealed partial class BattleLedger
                 bool known=part.PlayerId.Length>0 && part.Source.Length>0;
                 Credit(known?part.PlayerId:playerId,known?part.Source:source,part.Amount,known?part.PlayId:playId,
                     trigger.Length>0?trigger:part.Trigger,trigger.Length>0?triggerPlayerId:part.TriggerPlayerId,
-                    trigger.Length>0?triggerPlayId:part.TriggerPlayId);
+                    trigger.Length>0?triggerPlayId:part.TriggerPlayId,known?part.SourceInstanceId:sourceInstanceId,part.CommandAction);
             }
         }
-        else Credit(playerId,source,gained,playId,trigger,triggerPlayerId,triggerPlayId);
+        else Credit(playerId,source,gained,playId,trigger,triggerPlayerId,triggerPlayId,sourceInstanceId);
         var pool = Balance(target, SupportBlockPool);
         if (portions == null) AddPart(pool, playerId, source, gained, trigger,playId:playId);
         else foreach (var part in portions)
             AddPart(pool, part.PlayerId, part.Source, part.Amount, part.Trigger, part.TriggerPlayerId, part.EffectSource,
-                part.Source==source && part.PlayerId==playerId ? playId:part.PlayId);
+                part.Source==source && part.PlayerId==playerId ? playId:part.PlayId,command:part.CommandAction);
         AddPart(Balance(target, RetentionPool), "", "", gained);
     }
 
-    public IReadOnlyList<Contribution> RecordBlockAbsorb(string target, decimal absorbed)
+    public IReadOnlyList<Contribution> RecordBlockAbsorb(string target, decimal absorbed) =>
+        RecordBlockAbsorb(target,absorbed,null);
+
+    internal IReadOnlyList<Contribution> RecordBlockAbsorb(string target, decimal absorbed,string? recipient)
     {
         if (absorbed <= 0) return Array.Empty<Contribution>();
         var shield = Balance(target, BlockPool);
         decimal tracked = shield.Sum(c => c.Amount);
-        decimal taken = Math.Min(tracked, absorbed);
+        decimal missing=EffectMetrics.Uncovered(absorbed,tracked);
+        decimal taken=missing>0?tracked:absorbed;
         var used = Allocate(Balance(target, SupportBlockPool), taken);
         foreach(var part in Allocate(Balance(target,BlockBonusPool),taken))
             if(part.Source.Length>0)
                 Add(part.PlayerId,part.Source,part.Trigger,"blockBonusAbsorbed",part.Amount,part.TriggerPlayerId,
-                    part.PlayId,part.TriggerPlayId);
+                    part.PlayId,part.TriggerPlayId,recipient:recipient);
         foreach (var share in Allocate(shield, taken))
         {
-            Add(share.PlayerId, share.Source, share.Trigger, "blockAbsorbed", share.Amount, share.TriggerPlayerId,share.PlayId,share.TriggerPlayId);
+            Add(share.PlayerId, share.Source, share.Trigger, "blockAbsorbed", share.Amount, share.TriggerPlayerId,share.PlayId,share.TriggerPlayId,recipient:recipient,sourceInstanceId:share.SourceInstanceId,command:share.CommandAction);
             if(OrbHistory.Activation(Report,share.OrbActivationId) is {} activation)
             {
                 activation.BlockAbsorbed+=share.Amount;
@@ -87,12 +92,12 @@ public sealed partial class BattleLedger
                 }
             }
         }
-        if (absorbed > tracked)
-            Add("", "", "", "blockAbsorbed", absorbed - tracked);
+        if (missing>0)
+            Add("", "", "", "blockAbsorbed", missing);
         foreach (var share in Allocate(Balance(target, RetentionPool), taken))
             if (share.Source.Length > 0)
                 Add(share.PlayerId, share.Source, "", "retainedAbsorbed", share.Amount);
-        SyncBlock(target, tracked - taken);
+        SyncBlock(target,Math.Max(0,EffectMetrics.Uncovered(tracked,taken)));
         return used;
     }
 

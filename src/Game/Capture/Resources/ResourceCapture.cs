@@ -165,14 +165,14 @@ internal static class ResourceCapture
         }
     }
 
-    internal static void Resource(Player recipient, string metric, int amount,AbstractModel? explicitSource=null)
+    internal static void Resource(Player recipient, string metric, int amount,AbstractModel? explicitSource=null,string? mechanism=null)
     {
         if (amount <= 0) return;
         var trigger = Trigger();
         var source = explicitSource ?? Frame?.Model ?? trigger;
         if(metric=="energy" && OrbCapture.CurrentOrbActivation(source) is {} activation)activation.Energy+=amount;
         var owner = Owner(source) ?? recipient;
-        string id = source == null ? "UNKNOWN" : Register(owner,source);
+        string id=source!=null?Register(owner,source):mechanism??MechanismCapture.Resource(recipient,metric)??"UNKNOWN";
         string triggerId = trigger == null ? "" : Register(trigger.Owner,trigger);
         string triggerOwner = trigger == null ? "" : PlayerId(trigger.Owner);
         string triggerPlay = PlayId(trigger);
@@ -181,26 +181,27 @@ internal static class ResourceCapture
             Frame?.OriginPlayId != null ? EffectTiming.Deferred :
             ExecutingPlay.Value != null ? EffectTiming.OnPlay : EffectTiming.Unspecified;
         var effect=new CardEffect(metric,timing);
-        if(source is PowerModel power && PowerOrigins(power) is {Count:>0} parts)
+        if(source==null && CommandCapture.Provider(metric=="petHeal"?"heal":metric) is {} command)
+            RecordBenefit(new(command,CommandSource.Id,"","","",""),effect,amount,recipientId);
+        else if(source is PowerModel power && PowerOrigins(power) is {Count:>0} parts)
         {
             foreach(var share in BattleLedger.Allocate(parts,amount))
-                RecordBenefit(EffectOrigin.From(share,triggerOwner,triggerId,triggerPlay),effect,share.Amount,recipientId,id);
+            {
+                // The power itself just settled the resource change. An enemy
+                // power can have no player to credit, even with its identity known.
+                var origin=EffectOrigin.From(share,triggerOwner,triggerId,triggerPlay);
+                if(origin.PlayerId.Length==0 || !SourceIdentity.Known(origin.Source))
+                    origin=origin with {PlayerId=recipientId,Source=id,PlayId=""};
+                RecordBenefit(origin,effect,share.Amount,recipientId,id);
+            }
         }
         else
-            RecordBenefit(new(PlayerId(owner),id,SourcePlay(source),triggerOwner,triggerId,triggerPlay),
-                effect,amount,recipientId,source is PowerModel?id:"");
-        ModRuntime.Touch();
-    }
-
-    [HarmonyPatch(typeof(OstyCmd),nameof(OstyCmd.Summon))]
-    private static class SummonSource
-    {
-        private static void Prefix(AbstractModel? source,out Scope? __state)
         {
-            __state=Frame;
-            if (state!=null && source!=null) Active.Value=new Scope(source,null,Current!,Frame);
+            var play=SourcePlay(source);
+            RecordBenefit(new(PlayerId(owner),id,play,triggerOwner,triggerId,triggerPlay,SourceInstance(source,play)),
+                effect,amount,recipientId,source is PowerModel?id:"");
         }
-        private static void Finalizer(Scope? __state) => Active.Value=__state;
+        ModRuntime.Touch();
     }
 
     // Bone Shards and Sacrifice both kill a living Osty through this command.
@@ -387,7 +388,7 @@ internal static class ResourceCapture
                 absorbing = default;
                 if(PlayerOf(creature) is {} protectedPlayer && ledger.RoundFor(PlayerId(protectedPlayer)) is {} totals)
                     totals.Absorbed-=delta;
-                var used = ledger.RecordBlockAbsorb(target,-delta);
+                var used = ledger.RecordBlockAbsorb(target,-delta,PlayerOf(creature) is {} shielded?PlayerId(shielded):null);
                 if (DamageCapture.Pass.Value?.Dealer?.Side == CombatSide.Enemy && PlayerOf(creature) is {} recipient)
                     foreach (var share in used)
                         TeamSupportCapture.RecordTeam(share.PlayerId,PlayerId(recipient),share.Source,"prevented",share.Amount,share.EffectSource,share.PlayId);

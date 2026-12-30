@@ -117,7 +117,7 @@ internal sealed partial class CardDetails
 
     internal void DrawCardChangeRows(VBoxContainer host,BattleReport? battle,IEnumerable<CardChangeReport> changes,
         Action<VBoxContainer,CardChangeReport>? drawOutcome=null,bool roundInHeader=false,bool groupedCards=false,
-        List<string>? targetCopies=null)
+        List<string>? targetCopies=null,List<BattleReport>? scope=null)
     {
         string lastSource="";
         int lastRound=0;
@@ -140,7 +140,7 @@ internal sealed partial class CardDetails
                 cards=null;
             }
             var face=change.Card;
-            if(change.Metric is "cardUpgraded" or "cardTransformed" or "cardAutoPlayed" or "combatCardAdded" or "deckAdded" or "deckRemoved" or "cardFetched" or "cardDiscarded" or "draw")
+            if(targetCopies==null && change.Metric is "cardUpgraded" or "cardTransformed" or "cardAutoPlayed" or "combatCardAdded" or "deckAdded" or "deckRemoved" or "cardFetched" or "cardDiscarded" or "draw")
             {
                 cards??=OverviewPage.RewardShelf(host,"CardChangeResults");
                 var detail=DrawCardTransition(cards,
@@ -170,14 +170,15 @@ internal sealed partial class CardDetails
             row.SetMeta("after",(double)change.After);
             host.AddChild(row,true);
             string title=UtilityCardName(face,face.CardId,face.UpgradeLevel);
-            AddUtilityCardArt(row,face,face.CardId);
+            if(targetCopies==null)AddUtilityCardArt(row,face,face.CardId);
             if(targetCopies!=null && battle!=null)
             {
-                string provider=!SourceIdentity.Known(change.Source)?ModText.Get("common.unknownSource"):
+                string provider=!SourceIdentity.Known(change.Source)?ModText.Get("cardEvents.modifierUnrecorded"):
                     change.Source.StartsWith("MONSTER.",StringComparison.Ordinal)?Name(change.Source):Display([battle],change.PlayerId,change.Source);
-                string sender=change.PlayerId.Length>0 && change.PlayerId!=change.RecipientId?CardEventGroups.Player(battle,change.PlayerId):"";
+                string sender=change.PlayerId.Length>0 && change.PlayerId!=change.RecipientId && !CommandSource.IsAccount(change.PlayerId)?CardEventGroups.Player(battle,change.PlayerId):"";
+                if(change.Source==CommandSource.Id)provider="";
                 string copy=targetCopies.Count>1?ModText.Get("common.cardCopy",targetCopies.IndexOf(face.InstanceId)+1):"";
-                title=CardEventGroups.Join(title,copy,sender,provider);
+                title=CardEventGroups.Join(copy,sender,provider);
             }
             else if(change.PlayerId!=change.RecipientId)title=(battle==null?change.RecipientId:CardEventGroups.Player(battle,change.RecipientId))+" · "+title;
             if(change.Metric is "playLimitTurn" or "playBlocked")
@@ -221,7 +222,19 @@ internal sealed partial class CardDetails
                 "cardEnchanted"=>change.Subject.Length>0?Name(change.Subject):ModText.Get("cardChanges.enchantmentStacks"),
                 _=>MetricName(change.Metric)
             };
-            var cardRow=new ReportDetailRow(row,title,null,compact:true);
+            Action? open=null;
+            if(targetCopies!=null && battle!=null && scope!=null && change.PlayerId.Length>0 &&
+                change.Source!=CommandSource.Id && SourceIdentity.Known(change.Source) &&
+                (change.Source.StartsWith("CARD.",StringComparison.Ordinal) || change.Source.StartsWith("RELIC.",StringComparison.Ordinal)))
+            {
+                string play=change.SourcePlayId.Length>0?change.SourcePlayId:change.PlayId;
+                open=()=>overlay.Contribution.OpenProvider(scope,new(change.PlayerId,change.Source),battle,play,focusEffect:true);
+            }
+            var icon=open!=null && battle!=null?UtilityArt([battle],new(change.PlayerId,change.Source)):null;
+            var cardRow=new ReportDetailRow(row,title,icon,open,compact:open==null);
+            if(open!=null)cardRow.Target.Name="CardChangeProvider";
+            if(targetCopies!=null && change.Source==CommandSource.Id && CommandSource.IsAccount(change.PlayerId))
+                overlay.Contribution.CommandLink(cardRow.Metrics,battle,CommandSource.Issuer(change.PlayerId),change.CommandAction?.Command);
             var valueText=EffectMetrics.IsKeyword(change.Metric)?measure:N(change.Before)+" → "+N(change.After);
             bool enchantment=change.Metric=="cardEnchanted" && change.Subject.StartsWith("ENCHANTMENT.",StringComparison.Ordinal);
             if(enchantment)valueText=measure+"  "+valueText;

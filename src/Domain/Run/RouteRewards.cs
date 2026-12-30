@@ -5,14 +5,54 @@ namespace CombatStatistics.Core;
 
 internal static class RouteRewards
 {
+    // Recover rewards only from the residual floor balance. A captured offer
+    // already has its own amount and must never be reduced a second time.
+    internal static IEnumerable<StatEntry> CommandItems(RouteRoomReport? room,BattleReport? battle,string player)=>
+        (room?.CommandEffects??Enumerable.Empty<StatEntry>()).Concat(battle?.Entries??Enumerable.Empty<StatEntry>())
+            .Where(e=>CommandSource.IsAccount(e.PlayerId) && e.RecipientId==player &&
+                (e.Metric is "goldGained" or "goldLost" or "relicGained" or "relicRemoved" or "potionGained" ||
+                    e.Metric=="heal" && room?.CommandEffects?.Contains(e)==true));
+
+    // A relic's on-pickup proceeds belong to that relic. They can be part of
+    // the native floor total, but are neither an offer nor extra command gold.
+    internal static List<RouteResultReport> NonRewards(RouteRoomReport? room,BattleReport? battle,string player)
+    {
+        var items=CommandItems(room,battle,player).ToList();
+        var relics=items.Where(e=>e.Metric=="relicGained").Select(e=>e.RelicId).OfType<string>().ToHashSet();
+        if(relics.Count>0)
+            items.AddRange((room?.RelicEffects??Enumerable.Empty<StatEntry>()).Concat(battle?.Entries??Enumerable.Empty<StatEntry>())
+                .Where(e=>e.PlayerId==player && (e.RecipientId??player)==player &&
+                    e.Metric=="goldGained" && relics.Contains(e.Source)));
+        var rows=ItemResults(items).ToList();
+        foreach(var c in (room?.CardChanges??Enumerable.Empty<CardChangeReport>()).Concat(battle?.CardChanges??Enumerable.Empty<CardChangeReport>()))
+            if(CommandSource.IsAccount(c.PlayerId) && c.RecipientId==player && c.Metric is "deckAdded" or "deckRemoved")
+                rows.Add(new(){Kind=c.Metric=="deckAdded"?"CardsGained":"CardsRemoved",Amount=1,ModelId=c.Card.CardId,
+                    UpgradeLevel=c.Card.UpgradeLevel});
+        return rows;
+    }
+
+    private static IEnumerable<RouteResultReport> ItemResults(IEnumerable<StatEntry> items)=>items.Select(e=>new RouteResultReport
+        {
+            Kind=e.Metric switch {"goldGained"=>"GoldGained","goldLost"=>"GoldLost","relicGained"=>"RelicsGained",
+                "relicRemoved"=>"RelicsRemoved","potionGained"=>"PotionsGained","heal"=>"HpHealed",_=>""},
+            Amount=(int)e.Amount,ModelId=e.RelicId??e.Potion?.Id??""
+        });
+
     internal static List<RouteRewardReport>? ForCombat(RouteNodeReport? node,RouteRoomReport? room,string player,BattleReport? battle)
     {
-        if(room?.Rewards.TryGetValue(player,out var saved)==true)return saved;
+        var separate=NonRewards(room,battle,player);
+        if(room?.Rewards.TryGetValue(player,out var saved)==true)
+        {
+            if(separate.Count==0 || saved.All(r=>!r.Recovered))return saved;
+            var recovered=saved.Where(r=>r.Recovered).ToList();
+            TakePageRewards(recovered,separate);
+            return saved.Where(r=>!r.Recovered).Concat(recovered).ToList();
+        }
         if(battle is {Completed:true,Players.Count:>0} &&
             battle.Players.All(p=>p.Vitals is {Hp:<=0,MaxHp:>0}))return [];
         if(node?.Rooms.Count==1 && node.Players.Find(p=>p.PlayerId==player) is {} actor)
         {
-            var recovered=FromFloorResults(actor.Results);
+            var recovered=FromFloorResults(RouteResultReport.Remaining(actor.Results,separate));
             if(recovered.Count>0)return recovered;
         }
         return null;
@@ -28,7 +68,7 @@ internal static class RouteRewards
             var claimed=rewards.Where(r=>r.RecipientId==visitor).Concat(direct).ToList();
             rewards.AddRange(direct.Select(r=>r.Status==RouteRewardStatus.Claimed?r with {RecipientId=visitor}:r));
             if(node.Rooms.Count!=1 || node.Players.Find(p=>p.PlayerId==visitor) is not {} player)continue;
-            rewards.AddRange(FromFloorResults(player.Results,claimed)
+            rewards.AddRange(FromFloorResults(RouteResultReport.Remaining(player.Results,NonRewards(room,null,visitor)),claimed)
                 .Select(r=>r.Status==RouteRewardStatus.Claimed?r with {RecipientId=visitor}:r));
         }
         // A report saved while picking can still contain the offer when native

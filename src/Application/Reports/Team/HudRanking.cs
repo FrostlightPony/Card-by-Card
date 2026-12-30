@@ -65,7 +65,7 @@ internal static class HudRanking
         {
             foreach(var e in battle.TeamSupport)
             {
-                if(!e.IsRecorded || e.Kind!="prevented")continue;
+                if(!e.IsRecorded || e.Kind!="prevented" || CommandSource.IsAccount(e.GiverId))continue;
                 if(scope!=0 && scope!=e.Round)continue;
                 var key=(e.RecipientId,e.GiverId);
                 shares[key]=shares.GetValueOrDefault(key)+e.Amount;

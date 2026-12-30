@@ -155,9 +155,9 @@ public sealed partial class BattleLedger
             if (share < 0) part.Amount = -part.Amount;
             hit.Contributions.Add(part);
             if (part.PlayerId.Length == 0 || part.Amount <= 0) continue;
-            Add(part.PlayerId, part.Source, hit.Trigger, "bonus", part.Amount, hit.TriggerPlayerId,part.PlayId,hit.TriggerPlayId);
+            Add(part.PlayerId, part.Source, hit.Trigger, "bonus", part.Amount, hit.TriggerPlayerId,part.PlayId,hit.TriggerPlayId,sourceInstanceId:part.SourceInstanceId,command:part.CommandAction);
             if (part.PlayerId == hit.PlayerId) continue;
-            Add(part.PlayerId, part.Source, hit.Trigger, "assist", part.Amount, hit.TriggerPlayerId,part.PlayId,hit.TriggerPlayId);
+            Add(part.PlayerId, part.Source, hit.Trigger, "assist", part.Amount, hit.TriggerPlayerId,part.PlayId,hit.TriggerPlayId,sourceInstanceId:part.SourceInstanceId,command:part.CommandAction);
             Add(hit.PlayerId, hit.Source, hit.Trigger, "receivedAssist", part.Amount, hit.TriggerPlayerId,hit.PlayId,hit.TriggerPlayId);
         }
     }
@@ -173,18 +173,21 @@ public sealed partial class BattleLedger
         return balance.Parts;
     }
 
-    private static void AddPart(List<Contribution> parts, string playerId, string source, decimal amount,
+    private void AddPart(List<Contribution> parts, string playerId, string source, decimal amount,
         string trigger = "", string triggerPlayerId = "", string effectSource = "",string playId="", string triggerPlayId="",
-        int orbActivationId=0,int? appliedRound=null)
+        int orbActivationId=0,int? appliedRound=null,CommandVisit? command=null,string? sourceInstanceId=null)
     {
+        command??=Execution(playerId);
         if (trigger.Length > 0 && triggerPlayerId.Length == 0) triggerPlayerId = playerId;
         var part = parts.Find(p => p.PlayerId == playerId && p.Source == source &&
             p.Trigger == trigger && p.TriggerPlayerId == triggerPlayerId && p.EffectSource == effectSource &&
-            p.PlayId==playId && p.TriggerPlayId==triggerPlayId && p.OrbActivationId==orbActivationId && p.AppliedRound==appliedRound);
+            p.PlayId==playId && p.TriggerPlayId==triggerPlayId && p.OrbActivationId==orbActivationId && p.AppliedRound==appliedRound &&
+            p.SourceInstanceId==sourceInstanceId && p.CommandAction?.ExecutionId==command?.ExecutionId);
         if (part == null)
         {
-            part = new Contribution { PlayerId = playerId, Source = source, Trigger = trigger, TriggerPlayerId = triggerPlayerId,
-                EffectSource = effectSource, PlayId=playId, TriggerPlayId=triggerPlayId, OrbActivationId=orbActivationId,AppliedRound=appliedRound };
+            part = new Contribution { PlayerId = playerId, Source = source, Trigger = trigger, TriggerPlayerId = triggerPlayerId,CommandAction=command,
+                EffectSource = effectSource, PlayId=playId, TriggerPlayId=triggerPlayId, SourceInstanceId=sourceInstanceId,
+                OrbActivationId=orbActivationId,AppliedRound=appliedRound };
             parts.Add(part);
         }
         part.Amount += amount;
@@ -195,16 +198,19 @@ public sealed partial class BattleLedger
         var shares = new List<Contribution>(current.Count);
         decimal weight = current.Sum(p => p.Amount);
         if (weight <= 0 || total <= 0) return shares;
-        decimal remaining = total;
+        // Sum in the same order as the next balance read. Repeatedly subtracting
+        // rounded fractions can leave a spurious unowned stack on the next sync.
+        decimal allocated = 0;
         for (int i = 0; i < current.Count; i++)
         {
             var part = current[i];
-            decimal amount = i == current.Count - 1 ? remaining : total * part.Amount / weight;
+            decimal amount = i == current.Count - 1 ? total - allocated : total * part.Amount / weight;
             shares.Add(new Contribution { PlayerId = part.PlayerId, Source = part.Source, Amount = amount,
-                StatusStacks=showStacks?part.Amount:null,AppliedRound=part.AppliedRound,
+                StatusStacks=showStacks?part.Amount:null,AppliedRound=part.AppliedRound,CommandAction=part.CommandAction,
+                SourceInstanceId=part.SourceInstanceId,
                 Trigger = part.Trigger, TriggerPlayerId = part.TriggerPlayerId, EffectSource = part.EffectSource,
                 PlayId=part.PlayId, TriggerPlayId=part.TriggerPlayId, OrbActivationId=part.OrbActivationId });
-            remaining -= amount;
+            allocated += amount;
         }
         return shares;
     }
@@ -215,11 +221,15 @@ public sealed partial class BattleLedger
 
     public void ChangeStatus(string target, string status, string playerId, string source, decimal delta,
         string trigger, string triggerPlayerId, string playId, string triggerPlayId)
+        =>ChangeStatus(target,status,playerId,source,delta,trigger,triggerPlayerId,playId,triggerPlayId,null);
+
+    internal void ChangeStatus(string target,string status,string playerId,string source,decimal delta,
+        string trigger,string triggerPlayerId,string playId,string triggerPlayId,string? sourceInstanceId)
     {
         var parts = Balance(target, status);
         if (delta > 0)
             AddPart(parts, playerId, source, delta, trigger, triggerPlayerId, playId:playId, triggerPlayId:triggerPlayId,
-                appliedRound:EffectMetrics.IsDoom(status)?CurrentRound:null);
+                appliedRound:EffectMetrics.IsDoom(status)?CurrentRound:null,sourceInstanceId:sourceInstanceId);
         else if (delta < 0)
             SyncStatus(target, status, Math.Max(0, parts.Sum(p => p.Amount) + delta));
     }
@@ -233,7 +243,7 @@ public sealed partial class BattleLedger
         var parts = Balance(target, status);
         var previous = parts.Sum(p => p.Amount);
         if (total == previous) return;
-        if (total > previous)
+        if (EffectMetrics.Uncovered(total,previous)>0)
         {
             // Unobserved gain (e.g. attaching mid-fight) has no evidence of a player source.
             AddPart(parts, "", "", total - previous);
@@ -287,7 +297,7 @@ public sealed partial class BattleLedger
         var origin=EffectOrigin.FromHit(hit,share);
         decimal amount=share?.Amount??hit.Blocked+hit.HpLoss;
         void Record(string metric)=>Add(origin.PlayerId,origin.Source,origin.Trigger,metric,amount,
-            origin.TriggerPlayerId,origin.PlayId,origin.TriggerPlayId);
+                origin.TriggerPlayerId,origin.PlayId,origin.TriggerPlayId,sourceInstanceId:origin.SourceInstanceId,command:share?.CommandAction??hit.CommandAction);
         Record("damage");
         if(doom || triggeredByPlay || origin.HasSeparateTrigger())Record("triggeredDamage");
         if(doom)Record("effectiveDoom");

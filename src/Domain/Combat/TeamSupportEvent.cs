@@ -15,7 +15,7 @@ public sealed class TeamSupportEvent
     };
 
     internal bool IsRecorded => Amount>0 && !string.IsNullOrEmpty(GiverId) && !string.IsNullOrEmpty(RecipientId) &&
-        (GiverId!=RecipientId || Kind==ExtraHpLoss);
+        (CommandSource.Issuer(GiverId)!=RecipientId || Kind==ExtraHpLoss);
 
     public string GiverId { get; set; } = "";
     public string RecipientId { get; set; } = "";

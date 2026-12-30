@@ -48,7 +48,7 @@ internal sealed partial class CardDetails(CombatReportOverlay overlay)
         if(UnknownCardOrigin(face))
         {
             var origin=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
-            AddMetricBadges(origin,[("unknownSource",ModText.Get("common.unknownSource"),"")],
+            AddMetricBadges(origin,[("unknownSource",ModText.Get("cardEvents.originUnrecorded"),"")],
                 battles,owner,nodeName:"FaceUnknownSource");
             if(extra!=null)origin.AddChild(extra);
             return origin;

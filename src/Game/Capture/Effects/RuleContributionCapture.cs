@@ -33,7 +33,8 @@ internal static class RuleContributionCapture
     {
         if(change==0)return;
         string metric=change>0?gain:loss;
-        if(state!=null && ReferenceEquals(player.Creature.CombatState,state) && (Frame?.Model??Trigger())!=null)
+        if(CommandCapture.Item(player,metric,Math.Abs(change)))return;
+        if(state!=null && ReferenceEquals(player.Creature.CombatState,state) && ((Frame?.Model??Trigger())!=null || MechanismCapture.Resource(player,metric)!=null))
             ResourceCapture.Resource(player,metric,Math.Abs(change));
         else if(RoomCapture.RoomSource(player.RunState,includePotions:true) is {} source)
             RoomMetric(source,player,metric,Math.Abs(change));
@@ -80,7 +81,7 @@ internal static class RuleContributionCapture
         if(amount<=0 || state==null || Current==null || ResolveProvider(model) is not {} source)return;
         RecordEffect(source.Owner,source.Source,target==null?"":SourceId(target),metric,amount,
             target==null?"":PlayerId(target.Owner),source.SourcePlay,target==null?"":PlayId(target),
-            recipient:recipient==null?null:PlayerId(recipient));
+            recipient:recipient==null?null:PlayerId(recipient),sourceInstanceId:SourceInstance(model,source.SourcePlay));
         ModRuntime.Touch();
     }
 

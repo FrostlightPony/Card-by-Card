@@ -37,6 +37,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
 
     internal void ResetDetails()
     {
+        commandFocus=null;
         familyDetailSelection.Reset();
         selectedCopy=selectedStage=null;
         selectedHit=selectedUtilityDetail=0;
@@ -66,15 +67,26 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         var source=(selectedUtilitySource,selectedDamageVariant,selectedCard,effectFilter,contributionOrigin);
         var sorts=(combinedSort,damageSortMode,blockSort);
         var permanent=(selectedCopy,selectedStage,selectedFamily);
+        var command=commandFocus;
         var detail=damageDetailSelection;
+        Action Restore(SourceDetails.Selection s)
+        {
+            var state=(s.Battle,s.Round,s.AllRounds,s.Play);
+            return ()=>(s.Battle,s.Round,s.AllRounds,s.Play)=state;
+        }
+        var block=Restore(blockDetailSelection);
+        var utility=Restore(utilityDetailSelection);
         var damage=(detail.Battle,detail.Round,detail.AllRounds,detail.Play,selectedHit,hiddenDamageLegend);
         return ()=>
         {
             (selectedUtilitySource,selectedDamageVariant,selectedCard,effectFilter,contributionOrigin)=source;
             (combinedSort,damageSortMode,blockSort)=sorts;
             (selectedCopy,selectedStage,selectedFamily)=permanent;
+            commandFocus=command;
             (detail.Battle,detail.Round,detail.AllRounds,detail.Play,selectedHit,hiddenDamageLegend)=damage;
             detail.Requested=false;
+            block();
+            utility();
             contributionTarget=null;
         };
     }
@@ -421,6 +433,8 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     {
         internal List<ContributionSource>? Family {get;init;}
         internal SourceResults? Results {get;init;}
+        internal string? ReceivedBy {get;init;}
+        internal CommandReport? Commands {get;init;}
         internal bool Credit {get;init;}
         internal BlockContribution Block {get;init;}=BlockContribution.For(Source,Effects,Totals);
         internal List<CardPerformance.PlayedSource>? SharedSources {get;init;}
@@ -491,6 +505,16 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
             {
                 Damage=damage,RelicDamage=relic,
                 SharedSources=CardPerformance.SharedBlockSources(source,recorded,cards)
+            });
+        }
+        if(CommandReport.Read(battles,owner,cards,overlay.Rooms.EffectRooms(battles).Select(s=>(s.Node.Floor,s.Room)),
+            overlay.scope==Scope.Run?RunEnd:null) is {} commands &&
+            (commands.HasResults || contributionTarget?.Id==CommandSource.Id || selectedUtilitySource?.Id==CommandSource.Id))
+        {
+            var totals=OrbProjection.Totals(commands.Effects);
+            rows.Add(new(new(owner,CommandSource.Id),null,commands.Effects,totals)
+            {
+                Commands=commands,RelicDamage=(commands.Hits.Sum(h=>h.Direct),commands.Hits.Sum(h=>h.Extra))
             });
         }
         return ProjectSources(battles,owner,cards,rows);
@@ -589,7 +613,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         var rows=all.Where(row=>
             overlay.DeckLinks.deckSource!=null && ReferenceEquals(row.Card,overlay.DeckLinks.deckSource) || row.Totals.Any(metric=>metric.Value!=0) ||
             row.Card?.Row.Plays>0 || row.Card?.Row.TemporaryCopies?.Count>0 || contributionOrigin=="console" && row.Card?.Row.Count>0 ||
-            row.Dealt>0 || row.Provided>0).ToList();
+            row.Dealt>0 || row.Provided>0 || row.Commands!=null || row.Source==contributionTarget).ToList();
         bool canHold=all.Any(r=>r.Card?.Row.TracksTurns==true);
         bool canPlay=all.Any(r=>r.Card!=null);
         if(IsAverage(combinedSort) && (!canPlay || (!canHold && combinedSort.StartsWith("held",StringComparison.Ordinal))))
@@ -628,7 +652,9 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     internal string ContributionName(List<BattleReport> battles,ContributionSource row,bool withBadges=false) =>
         row.Family is {} family?FamilyTitle(battles,family).Text:
         row.Source.Id==SourceResults.NaturalDraw?ModText.Get("source.naturalDraw"):
-        row.Source.Id=="UNKNOWN"?ModText.Get("common.unknownSource"):
+        row.ReceivedBy!=null?Display(battles,row.Source.Owner,row.Source.Id):
+        !SourceIdentity.Known(row.Source.Id)?ModText.Get(row.Effects.Count>0 && row.Dealt==0 &&
+            row.Effects.All(e=>e.Generated!=null)?"cardEvents.generatorUnrecorded":"common.unknownSource"):
         row.Card is {} card?DamageName(battles,row.Source.Id,card.Row)+CardQualifier(card.Row,withBadges):UtilityName(battles,row.Source)+
             (row.SharedSources is {Count:>0}?"  "+ModText.Get("origin.combined"):"");
 

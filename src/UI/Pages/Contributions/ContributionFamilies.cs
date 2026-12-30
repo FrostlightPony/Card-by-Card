@@ -33,11 +33,12 @@ internal sealed partial class ContributionPage
 
     private static string OriginOf(ContributionSource item) => item.Card is {} card
         ? CardPerformance.Origin(card.Row,item.Source.Owner) : "other";
-    private static string OriginFilter(ContributionSource item) => OriginOf(item) is "gift" or "transfer"?"team":OriginOf(item);
+    private static string OriginFilter(ContributionSource item) => item.Commands!=null?"all":
+        item.ReceivedBy!=null || OriginOf(item) is "gift" or "transfer"?"team":OriginOf(item);
 
     private List<ContributionSource> FilterSources(Container tabs,List<ContributionSource> all)
     {
-        var available=all.Select(OriginFilter).ToHashSet();
+        var available=all.Where(r=>r.Commands==null).Select(OriginFilter).ToHashSet();
         bool showPicker=available.Count>1 || available.Contains("console");
         if(!available.Contains(contributionOrigin) || !showPicker ||
             overlay.DeckLinks.deckSource!=null && all.Any(r=>r.Card==overlay.DeckLinks.deckSource && OriginFilter(r)!=contributionOrigin) ||
@@ -63,13 +64,14 @@ internal sealed partial class ContributionPage
         {FamilyOnly:true}=>"  "+ModText.Get("origin.unassigned"),
         {HistoricalOnly:true,LeftDeck:DeckCardRow.Departure.Transformed}=>"  "+ModText.Get("origin.transformed"),
         {HistoricalOnly:true,LeftDeck:DeckCardRow.Departure.Removed}=>"  "+ModText.Get("origin.removed"),
-        _ when !withBadges && UnknownCardOrigin(row)=>"  "+ModText.Get("common.unknownSource"),
+        _ when !withBadges && UnknownCardOrigin(row)=>"  "+ModText.Get("cardEvents.originUnrecorded"),
         _=>""
     };
 
     private static string CaptionOrigin(DeckCardRow row,string owner)
     {
         if(!row.FromConsole && row.GeneratedCreator=="enemy")return "enemy";
+        if(row.Origin=="generated" && row.GeneratedCreator=="unknown")return "generated";
         return CardPerformance.Origin(row,owner);
     }
 
@@ -77,6 +79,16 @@ internal sealed partial class ContributionPage
         out PlayerReport? teammate)
     {
         teammate=null;
+        if(card.AllPlaysAttributed && card.PlayProviders is {} plays)
+        {
+            var first=plays[0].Change;
+            if(plays.Any(p=>p.Change.Metric!=first.Metric))return ModText.Get("origin.autoAndReplay");
+            bool replay=first.Metric=="cardReplayed";
+            if(plays.Any(p=>p.Change.PlayerId!=first.PlayerId || p.Change.Source!=first.Source))
+                return ModText.Get(replay?"source.part.replay":"source.part.auto");
+            if(first.PlayerId!=owner)teammate=battles.SelectMany(b=>b.Players).FirstOrDefault(p=>p.Id==first.PlayerId);
+            return ModText.Get(replay?"origin.replayedBy":"origin.autoPlayedBy",Display(battles,first.PlayerId,first.Source));
+        }
         if(origin is "gift" or "transfer")
         {
             string peer=CardPerformance.Peer(card,owner);
@@ -100,7 +112,7 @@ internal sealed partial class ContributionPage
             string name=Display(battles,peer.Length>0?peer:owner,card.GenerationSource);
             return origin=="created" && card.GenerationSource==card.CardId?OriginProvider(origin,name):name;
         }
-        return origin=="other"?ModText.Get("common.unknownSource"):ModText.Get("origin."+origin);
+        return origin=="other"?ModText.Get("cardEvents.originUnrecorded"):ModText.Get("origin."+origin);
     }
 
     private static Color OriginColor(string origin)=>ReportPalette.CardOrigin(origin is not ("deck" or "created"));
@@ -155,6 +167,7 @@ internal sealed partial class ContributionPage
 
     private string SourceHint(List<BattleReport> battles,ContributionSource item,string fallback,bool showPlays=false)
     {
+        if(SourceIdentity.ModId(item.Source.Id)!=null)return ModText.Get("source.modMechanic")+"\n"+fallback;
         if(item.SharedSources is {Count:>0} sources)
             return ModText.Get("origin.combinedHint")+"\n"+string.Join("\n",sources.Select(s=>
                 PlayedSourceName(battles,item.Source.Owner,s)+"  "+ModText.Get("origin.plays",s.Plays)));

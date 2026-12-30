@@ -11,6 +11,10 @@ public class RunArchiveData
     public string? PartyCheckpoint { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public List<ConsoleDeckCard>? ConsoleDeck { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<ConsoleItem>? ConsoleItems {get;set;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandEnd {get;set;}
     public string RunMode { get; set; } = "";
     public int? Ascension { get; set; }
     public string Seed { get; set; } = "";
@@ -27,4 +31,10 @@ public enum RunOutcome { Unknown, Victory, Defeat }
 
 public sealed record DiscardedAttempt(string Id,string AttemptId);
 
-public sealed record ConsoleDeckCard(string PlayerId,string DeckFingerprint,int Slot,string Command);
+public sealed record ConsoleDeckCard(string PlayerId,string DeckFingerprint,int Slot,string Command)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? Action {get;init;}
+}
+
+public sealed record ConsoleItem(string PlayerId,string Inventory,int Slot,string InstanceId,CommandVisit Action);

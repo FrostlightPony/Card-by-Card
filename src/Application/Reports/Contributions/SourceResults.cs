@@ -16,7 +16,7 @@ internal sealed class SourceResults
     internal sealed record DamageSegment(string Id,decimal Amount,List<DamageShare> Shares);
     internal readonly record struct Result(BattleReport Battle,int? Round,string Metric,string Kind,
         decimal Actual,decimal Credit,string Play,(string Id,string Owner)? Beneficiary=null,
-        IReadOnlyList<DamageShare>? Providers=null)
+        IReadOnlyList<DamageShare>? Providers=null,string? Recipient=null)
     {
         internal decimal Value(bool credit)=>credit?Credit:Actual;
     }
@@ -110,6 +110,7 @@ internal sealed class SourceResults
             var ids=new Dictionary<(string Owner,string Id),string>();
             string Canonical(PlayAttribution.Source source)
             {
+                if(CommandSource.IsAccount(source.Owner))return CommandSource.Id;
                 if(!SourceIdentity.Known(source.Id))return "UNKNOWN";
                 var key=(source.Owner,source.Id);
                 if(!ids.TryGetValue(key,out var result))ids[key]=result=SourceIdentity.Relic(battle,source.Owner,source.Id)??
@@ -117,26 +118,31 @@ internal sealed class SourceResults
                 return result;
             }
             void Add(PlayAttribution.Source source,int? round,string metric,string kind,decimal actual,decimal credit,
-                (string Id,string Owner)? beneficiary=null,List<DamageShare>? providers=null)
+                (string Id,string Owner)? beneficiary=null,List<DamageShare>? providers=null,string? recipient=null)
             {
-                if(source.Owner!=player || actual==0 && credit==0)return;
+                // A reference has the provider's identity, but never a card from the
+                // recipient's deck, even if both players played the same definition.
+                string issuer=CommandSource.Issuer(source.Owner);
+                if((recipient??issuer)!=player)actual=0;
+                if(issuer!=player)credit=0;
+                if(actual==0 && credit==0)return;
                 string id=Canonical(source);
-                var row=lookup?.Invoke(id,source.Play,source.Instance,null)??unknown.GetValueOrDefault((battle,id));
-                var key=new Key(UtilitySource.For(player,id,row),row);
+                var row=source.Owner==player?lookup?.Invoke(id,source.Play,source.Instance,null)??unknown.GetValueOrDefault((battle,id)):null;
+                var key=new Key(UtilitySource.For(issuer,id,row),row);
                 if(!book.TryGetValue(key,out var results))book[key]=results=new();
-                results.Lines.Add(new(battle,round,metric,kind,actual,credit,source.Play,beneficiary,providers));
+                results.Lines.Add(new(battle,round,metric,kind,actual,credit,source.Play,beneficiary,providers,recipient));
             }
 
             void Settle(PlayAttribution.Source source,int? round,string metric,decimal amount,decimal bonus,
-                string kind="own",HitReport? hit=null)
+                string kind="own",HitReport? hit=null,string? recipient=null)
             {
                 List<DamageShare>? providers=null;
                 void Transfer(PlayAttribution.Source provider,string reason,decimal value)
                 {
-                    if(metric=="damage" && source.Owner==player && value>0)
-                        (providers??=[]).Add(new(Canonical(provider),provider.Owner,value));
-                    if(provider.Owner==player)
-                        Add(provider,round,metric,reason,0,value,metric=="damage"?(Canonical(source),source.Owner):null);
+                    if(metric=="damage" && CommandSource.Issuer(source.Owner)==player && value>0)
+                        (providers??=[]).Add(new(Canonical(provider),CommandSource.Issuer(provider.Owner),value));
+                    if(CommandSource.Issuer(provider.Owner)==player)
+                        Add(provider,round,metric,reason,0,value,metric=="damage"?(Canonical(source),CommandSource.Issuer(source.Owner)):null,recipient:recipient);
                 }
                 void Award(PlayAttribution.Source provider,decimal extra)
                 {
@@ -148,17 +154,17 @@ internal sealed class SourceResults
                 if(hit!=null)
                     foreach(var modifier in hit.Contributions)
                         if(modifier.Amount>0 && modifier.PlayerId.Length>0)
-                            Award(new(modifier.PlayerId,modifier.Source,modifier.PlayId),modifier.Amount);
+                            Award(new(modifier.PlayerId,modifier.Source,modifier.PlayId,modifier.SourceInstanceId??""),modifier.Amount);
                 // A marginal estimate can overlap another awarded modifier. Only
                 // the remaining settlement may be reassigned to the upgrader.
                 if(amount>bonus && upgrades.Share(source,metric,amount,hit) is {} upgrade)
                     Award(upgrade.Provider,upgrade.Amount);
                 var (target,reason)=PlayAttribution.Resolve(links,source,kind);
-                if(target==source)Add(source,round,metric,reason,amount,amount-bonus,providers:providers);
+                if(target==source)Add(source,round,metric,reason,amount,amount-bonus,providers:providers,recipient:recipient);
                 else
                 {
                     Transfer(target,reason,amount-bonus);
-                    Add(source,round,metric,kind,amount,0,providers:providers);
+                    Add(source,round,metric,kind,amount,0,providers:providers,recipient:recipient);
                 }
             }
 
@@ -173,19 +179,19 @@ internal sealed class SourceResults
                     var key=(origin.PlayerId,origin.Source);
                     decimal amount=part?.Amount??damage;
                     covered[key]=covered.GetValueOrDefault(key)+amount;
-                    Settle(new(origin.PlayerId,origin.Source,origin.PlayId),hit.Round,"damage",amount,0,
+                    Settle(new(origin.PlayerId,origin.Source,origin.PlayId,origin.SourceInstanceId??""),hit.Round,"damage",amount,0,
                         CardBreakdown.IsIndirect(hit,origin.Source)?"indirect":"own",part==null?hit:null);
                 }
                 if(hit.DamageOwners.Count==0)Hit(null);
                 else foreach(var part in hit.DamageOwners)Hit(part);
             }
-            foreach(var entry in battle.Entries.Where(e=>e.PlayerId==player && e.Metric=="damage"))
+            foreach(var entry in battle.Entries.Where(e=>e.Metric=="damage" && CommandSource.Issuer(e.PlayerId)==player))
             {
-                var key=(player,entry.Source);
+                var key=(entry.PlayerId,entry.Source);
                 decimal used=Math.Min(entry.Amount,covered.GetValueOrDefault(key));
                 covered[key]=covered.GetValueOrDefault(key)-used;
                 if(EffectMetrics.Uncovered(entry.Amount,used)>0)
-                    Settle(new(player,entry.Source,entry.PlayId),null,"damage",entry.Amount-used,0);
+                    Settle(new(entry.PlayerId,entry.Source,entry.PlayId,entry.SourceInstanceId??""),null,"damage",entry.Amount-used,0);
             }
             // Work from the ledger, never from generated/triggered follow-up totals.
             var resources=battle.Entries.Where(e=>e.Metric!="damage" && (Supports(EffectMetrics.ResultMetric(e.Metric)) ||
@@ -193,6 +199,7 @@ internal sealed class SourceResults
                 Split(new(battle,new(e.PlayerId,e.Source),e.Source,EffectMetrics.ResultMetric(e.Metric),e.Amount,e.Trigger,e.TriggerPlayerId,
                     e.PlayId,e.TriggerPlayId,Timing:e.Timing,SourceInstanceId:e.SourceInstanceId,
                     AppliedByRound:e.AppliedByRound,RecipientId:e.RecipientId))).ToList();
+            RestoreRecipients(battle,resources);
             upgrades.MatchBlock(resources);
             var modifiers=resources.Where(e=>e.Metric is "blockBonus" or "blockBonusAbsorbed" && BlockTrigger.For(e)!=null)
                 .ToLookup(e=>(BlockTrigger.For(e)!,e.RecordedRound,e.Metric=="blockBonus"?"blockGained":"blockAbsorbed"));
@@ -207,10 +214,13 @@ internal sealed class SourceResults
                         decimal applied=Math.Min(e.Amount-bonus,part.Amount-used);
                         if(applied<=0)continue;
                         consumed[part]=used+applied;
-                        Add(new(part.Source.Owner,part.Original,part.PlayId),e.RecordedRound,e.Metric,"bonus",0,applied);
+                        Add(new(part.Source.Owner,part.Original,part.PlayId),e.RecordedRound,e.Metric,"bonus",0,applied,recipient:e.RecipientId);
                         bonus+=applied;
                     }
-                Settle(new(e.Source.Owner,e.Original,e.PlayId,e.SourceInstanceId??""),e.RecordedRound,e.Metric,e.Amount,bonus);
+                var recipient=e.Metric is "blockGained" or "blockAbsorbed" or "draw" or "energy" or "heal" or "stars" or "summon" ||
+                    EffectMetrics.IsGain(e.Metric)?e.RecipientId:null;
+                Settle(new(e.Source.Owner,e.Original,e.PlayId,e.SourceInstanceId??""),e.RecordedRound,e.Metric,e.Amount,bonus,
+                    recipient:recipient is {Length:>0} && battle.Players.Exists(p=>p.Id==recipient)?recipient:null);
             }
             if(battle.Rounds==null)continue;
             var drawn=resources.Where(e=>e.Metric=="draw" && (e.RecipientId??e.Source.Owner)==player).ToList();
@@ -227,5 +237,30 @@ internal sealed class SourceResults
             }
         }
         return book;
+    }
+
+    // Earlier ledgers only saved the recipient in team support. A support
+    // share can describe a modifier, so require an exact, unambiguous match.
+    private static void RestoreRecipients(BattleReport battle,List<UtilityEffect> effects)
+    {
+        if(battle.TeamSupport.Count==0 || !effects.Exists(e=>e.RecipientId==null && e.Metric is "blockGained" or "blockAbsorbed"))return;
+        var support=battle.TeamSupport.Where(s=>s.IsRecorded && s.Kind is "block" or "prevented")
+            .ToLookup(s=>(s.GiverId,s.Source,s.SourcePlayId,s.Round,s.ContributionMetric));
+        var groups=effects.Select((e,i)=>(e,i)).Where(x=>x.e.RecordedRound!=null &&
+            x.e.Metric is "blockGained" or "blockAbsorbed" or "blockBonus" or "blockBonusAbsorbed")
+            .GroupBy(x=>(x.e.Source.Owner,x.e.Original,x.e.PlayId,x.e.RecordedRound!.Value,
+                Metric:(string?)(x.e.Metric switch {"blockBonus"=>"blockGained","blockBonusAbsorbed"=>"blockAbsorbed",_=>x.e.Metric})));
+        foreach(var group in groups)
+        {
+            if(group.Count()!=1)continue;
+            var (effect,index)=group.First();
+            if(effect.RecipientId!=null || effect.Metric!=group.Key.Metric)continue;
+            if(BlockTrigger.For(effect) is {} trigger && effects.Exists(e=>e.Metric is "blockBonus" or "blockBonusAbsorbed" &&
+                BlockTrigger.For(e)==trigger))continue;
+            var matches=support[group.Key].ToList();
+            if(matches.Count==0 || matches.Sum(s=>s.Amount)!=effect.Amount ||
+                matches.Any(s=>s.RecipientId!=matches[0].RecipientId))continue;
+            effects[index]=effect with {RecipientId=matches[0].RecipientId};
+        }
     }
 }

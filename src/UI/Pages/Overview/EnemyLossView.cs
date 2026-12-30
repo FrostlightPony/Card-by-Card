@@ -46,9 +46,13 @@ internal sealed partial class OverviewPage
                 foreach(var change in changes)
                 {
                     var enemy=battle.Enemies.Find(e=>e.Id==change.TargetId);
-                    string name=enemy==null?ModText.Get("common.unknownSource"):EnemyVitalsText.Name(battle,enemy);
+                    string name=EnemyVitalsText.Name(battle,enemy);
+                    if(enemy!=null && EnemyHealth.NewForm(EnemyHealth.Forms(battle,enemy),change) is int form)
+                        name=ModText.Get("enemy.form",name,form);
                     if(change.Round is >0)name=GameLabels.Turn(change.Round.Value)+"  "+name;
                     var row=new ReportDetailRow(body,name,null);
+                    if(change.CommandIssuer is {} issuer)
+                        overlay.Contribution.CommandLink(row.Metrics,battle,issuer,change.Command,showPlayer:true);
                     ReportMetricBadge.Add(row.Metrics,"HealthChange",RoomPage.HealthIcon(),
                         $"{change.Before} → {change.After}",18,ModText.Get("enemy.healthChanges"));
                 }
@@ -119,12 +123,12 @@ internal sealed partial class OverviewPage
     {
         var members=players.ToDictionary(player=>player.Id);
         var points=amounts.Where(p=>p.Value>0)
-            .GroupBy(p=>members.ContainsKey(p.Key) || p.Key==EnemyHealth.EnemyEffect?p.Key:"")
+            .GroupBy(p=>CommandSource.IsAccount(p.Key)?CommandSource.Id:members.ContainsKey(p.Key) || p.Key==EnemyHealth.EnemyEffect?p.Key:"")
             .Select(g=>(Key:g.Key,Value:g.Sum(p=>p.Value)))
             .OrderByDescending(p=>members.ContainsKey(p.Key)).ThenByDescending(p=>p.Value).ThenBy(p=>p.Key,StringComparer.Ordinal)
             .Select(p=>new ChartPoint(p.Key,members.GetValueOrDefault(p.Key) is {} member
-                ?MemberName(players,member):ModText.Get(p.Key==EnemyHealth.EnemyEffect?
-                    "overview.enemyEffectDamage":"common.unknownSource"),p.Value)).ToList();
+                ?MemberName(players,member):ModText.Get(p.Key==CommandSource.Id?"origin.console":p.Key==EnemyHealth.EnemyEffect?
+                    "overview.enemyEffectDamage":"overview.unattributedDamage"),p.Value)).ToList();
         if(points.Count==0){Text(host,ModText.Get("common.noDamageRecorded"),true);return;}
         var menu=RoomPage.RoomMenu(host,"EnemyLossViews");
         RoomPage.RoomMenuButton(menu,"EnemyLossBars",ModText.Get("enemy.damageRanking"),showEnemyLossBars,()=>SelectBars(true));
@@ -138,7 +142,7 @@ internal sealed partial class OverviewPage
                 var badge=member==null || !wholeFight?null:
                     overlay.Accolades.PlayerBadge(member.Id,overlay.ReportWidth<1180?32:155,'O');
                 var art=member!=null?overlay.CharacterPortrait(member.CharacterId):
-                    point.Key==EnemyHealth.EnemyEffect?null:ReportIcons.Metric("unknownSource");
+                    point.Key==EnemyHealth.EnemyEffect?null:ReportIcons.Metric(point.Key==CommandSource.Id?"command":"unknownSource");
                 var row=new ReportDetailRow(host,point.Label,art,
                     compact:badge!=null,titleLimit:badge==null?0:Math.Clamp((int)(overlay.ReportWidth/3)-350,86,295),afterTitle:badge);
                 decimal amount=point.Value.GetValueOrDefault();

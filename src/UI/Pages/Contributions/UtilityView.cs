@@ -101,6 +101,10 @@ internal sealed partial class ContributionPage
     private static bool IsRelicContribution(List<BattleReport> battles,UtilitySource source)=>
         battles.Any(battle=>RelicProjection.Id(battle,source.Owner,source.Id)!=null);
 
+    private static bool UsesPlayBreakdown(UtilitySource source,DeckCardRow? card,IEnumerable<UtilityEffect> effects)=>
+        card!=null?card.Plays>0:SourceIdentity.ModId(source.Id)==null &&
+            (!source.Id.StartsWith("POWER.",StringComparison.Ordinal) || effects.Any(e=>UtilityDetailPlay(e).Length>0));
+
     private void DrawUtilityDetails(SourceDetails details,List<BattleReport> battles,UtilitySource source,
         List<UtilityEffect> selected,Dictionary<string,decimal> totals,bool rate,int? turns,DeckCardRow? card)
     {
@@ -135,7 +139,7 @@ internal sealed partial class ContributionPage
             .Select((key,index)=>new SourceDetails.Choice(key.Battle,
                 actionsByBattle.GetValueOrDefault(key)??DetailGroups.UtilityRound(key.Battle,key.Play,eventGroups.GetValueOrDefault(key)??[]),
                 key.Play.Length>0?"play:"+key.Play:"unknown:",index)).ToList();
-        var chosen=details.Select(choices,selectedUtilityDetail,index=>selectedUtilityDetail=index,showPlays:card?.Plays!=0);
+        var chosen=details.Select(choices,selectedUtilityDetail,index=>selectedUtilityDetail=index,showPlays:UsesPlayBreakdown(source,card,selected));
         if(choices.Count>0 && chosen.Count==0)return;
         var chosenPlays=chosen.Select(c=>(c.Battle,c.Play)).ToHashSet();
         bool Includes(BattleReport battle,string play)=>choices.Count==0 ||
@@ -244,7 +248,7 @@ internal sealed partial class ContributionPage
                 });
                 foreach(var transfers in pieces.Where(e=>e.Delivery!=null && e.Metric!="generated").GroupBy(e=>e.Metric))
                     overlay.Section(host,"teamCards:"+transfers.Key,MetricName(transfers.Key),rows=>DrawDeliveredCards(rows,transfers));
-                if(pieces.Any(e=>e.Metric is "exhaust" or "receivedExhaust" or "selfExhaust"))overlay.CardDetails.AddExhaustSection(host,pieces,source);
+                if(pieces.Any(e=>e.Metric is "exhaust" or "receivedExhaust" or "selfExhaust"))overlay.CardDetails.AddExhaustSection(host,pieces,source,battles);
             }
             if(otherPlays.Count>0)
             {
@@ -464,7 +468,17 @@ internal sealed partial class ContributionPage
         foreach(var card in cards)
         {
             string context=CardEventGroups.Join(CardEventGroups.Cause(card.Battle,card.PlayId,card.Trigger,card.Source,source.Id,card.SourceOwner,card.TriggerOwner),card.Group);
-            if(context.Length>0 && context!=lastContext)Text(host,context,true);
+            if(context.Length>0 && context!=lastContext)
+            {
+                if(card.Source!=source.Id && SourceIdentity.ModId(card.Source) is {} mod)
+                {
+                    var link=new ReportDetailRow(host,context,ReportIcons.Metric("effects"),
+                        ()=>OpenProvider([card.Battle],new(source.Owner,card.Source),card.Battle,card.PlayId),
+                        hint:ModText.Get("source.modExhaust",mod,UtilityCardName(card.Face,card.Id,card.Level),N(card.Amount)));
+                    link.Target.Name="MechanismSourceLink";
+                }
+                else Text(host,context,true);
+            }
             lastContext=context;
             var line=new HBoxContainer {Name=node,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
             line.SetMeta("card_id",card.Id);

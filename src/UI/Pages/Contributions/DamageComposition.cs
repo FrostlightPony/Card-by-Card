@@ -15,8 +15,14 @@ internal sealed partial class ContributionPage
     private sealed record DamagePart(string Owner,Color Color,decimal Amount,Texture2D? Icon,string Value,string? Hint,
         string Caption,IReadOnlyList<ReportHints.Share>? Shares=null);
 
-    private string DamageOwner(List<BattleReport> battles,string owner)=>owner==overlay.selectedPlayer?ModText.Get("damage.self"):
-        battles.SelectMany(r=>r.Players).Where(p=>p.Id==owner).Select(PlayerLabel).LastOrDefault()??ModText.Get("damage.ally");
+    private string DamageOwner(List<BattleReport> battles,string owner)
+    {
+        if(CommandSource.IsAccount(owner))
+            return CommandSource.Issuer(owner)==overlay.selectedPlayer?ModText.Get("origin.console"):
+                RoomPage.RoomPlayerName(battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList(),owner);
+        return owner==overlay.selectedPlayer?ModText.Get("damage.self"):
+            battles.SelectMany(r=>r.Players).Where(p=>p.Id==owner).Select(PlayerLabel).LastOrDefault()??ModText.Get("damage.ally");
+    }
 
     private List<DamagePart> DamageParts(List<BattleReport> battles,CardBreakdown b,Func<decimal,string> format,int? turns)
     {
@@ -32,7 +38,7 @@ internal sealed partial class ContributionPage
             string effect=Display(battles,origin.PlayerId,origin.Effect);
             string provider=Display(battles,origin.PlayerId,origin.Source);
             Part(BonusColor(origin with {Source=origin.Effect}),value,
-                DamageOwner(battles,origin.PlayerId)+"  "+effect+(provider==effect?"":" ("+provider+")"),
+                DamageOwner(battles,origin.PlayerId)+"  "+effect+(provider==effect || origin.Source==CommandSource.Id?"":" ("+provider+")"),
                 origin.PlayerId,origin.Effect);
         }
         foreach(var (effect,amount) in b.UnownedEffects)
@@ -78,7 +84,13 @@ internal sealed partial class ContributionPage
             var legend=new HFlowContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
             legend.AddThemeConstantOverride("h_separation",14);
             host.AddChild(legend);
-            if(group.Key.Length>0)legend.AddChild(ReportPlayerBadge.Caption(DamageOwner(battles,group.Key),
+            if(CommandSource.IsAccount(group.Key))
+            {
+                string issuer=CommandSource.Issuer(group.Key);
+                CommandLink(legend,battles.FirstOrDefault(b=>b.Players.Exists(p=>p.Id==issuer)),issuer,
+                    showPlayer:issuer!=overlay.selectedPlayer);
+            }
+            else if(group.Key.Length>0)legend.AddChild(ReportPlayerBadge.Caption(DamageOwner(battles,group.Key),
                 overlay.CharacterPortrait(battles.SelectMany(b=>b.Players).FirstOrDefault(p=>p.Id==group.Key)?.CharacterId??"")));
             foreach(var part in group)
             {

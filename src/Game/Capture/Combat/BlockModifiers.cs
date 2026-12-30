@@ -27,6 +27,7 @@ internal static class BlockModifiers
         public decimal CommandAmount = raw;
         public decimal? Modified;
         public AbstractModel? Source;
+        public string? Mechanism;
         public CardModel? Trigger;
         public CardPlay? Play;
         public decimal? CardBase;
@@ -67,6 +68,8 @@ internal static class BlockModifiers
             var value = OrbCapture.OrbValueFor(source,amount);
             var pass = new BlockPass(creature, amount) { Source = source, Trigger = cardPlay?.Card ?? Trigger(),
                 Play = cardPlay ?? ExecutingPlay.Value, Origins=source is PowerModel power?PowerOrigins(power):null };
+            if(source==null && pass.Trigger==null && CommandCapture.Execution==null)
+                pass.Mechanism=MechanismCapture.DirectMod(typeof(CreatureCmd),nameof(CreatureCmd.GainBlock));
             if (value != null)
             {
                 pass.Raw = value.Raw;
@@ -160,6 +163,16 @@ internal static class BlockModifiers
         var trigger = pass?.Trigger ?? Trigger();
         var id = owner == null ? source?.Id.ToString() ?? "UNKNOWN" : Register(owner,source);
         var sourcePlayer = owner == null ? "" : PlayerId(owner);
+        if(source==null && trigger==null && CommandCapture.Provider("block") is {} command)
+        {
+            sourcePlayer=command;
+            id=CommandSource.Id;
+        }
+        else if(source==null && trigger==null && pass?.Mechanism is {} mod && receiver!=null)
+        {
+            sourcePlayer=PlayerId(receiver);
+            id=mod;
+        }
         var triggerId = trigger?.Id.ToString() ?? "";
         var origins=source is PowerModel power?pass?.Origins??PowerOrigins(power):null;
         var play = pass?.Play ?? ExecutingPlay.Value;
@@ -225,7 +238,7 @@ internal static class BlockModifiers
                 TeamSupportCapture.RecordTeam(p.PlayerId, PlayerId(receiver), p.Source, "block", p.Amount, p.EffectSource,sourcePlayId:p.PlayId);
         if (baseAmount > 0)
         {
-            var baseSource = source == null ? new DamageModifier { Source = id } : DamageCapture.DescribeModifier(source);
+            var baseSource = source == null ? new DamageModifier { PlayerId=sourcePlayer,Source = id } : DamageCapture.DescribeModifier(source);
             if(origins!=null)baseSource.Owners=origins;
             var baseParts = DefenseAttribution.Split(baseSource, baseAmount);
             foreach (var p in baseParts) if (p.Trigger.Length == 0 && trigger != null)
@@ -238,10 +251,11 @@ internal static class BlockModifiers
                 foreach(var part in baseParts)
                     TeamSupportCapture.RecordTeam(part.PlayerId,PlayerId(receiver),part.Source,"block",part.Amount,sourcePlayId:origins==null?sourcePlay:part.PlayId,triggerPlayId:triggerPlay);
         }
-        var metricOwner = owner == null && receiver != null ? PlayerId(receiver) : sourcePlayer;
+        var metricOwner = sourcePlayer.Length==0 && receiver != null ? PlayerId(receiver) : sourcePlayer;
         var timing=origins==null ? EffectTiming.Unspecified : TurnResourceCapture.OpeningTurn.Value!=null ? EffectTiming.TurnStart :
             play==null ? EffectTiming.Deferred : EffectTiming.OnPlay;
         Current!.RecordBlockGain(StatusTracking.ActorId(target),metricOwner,id,triggerId,delta,parts,sourcePlay,triggerPlay,
-            trigger?.Owner == null ? "" : PlayerId(trigger.Owner),bonuses,OrbCapture.CurrentOrbActivation(source)?.Id??0,origins,timing);
+            trigger?.Owner == null ? "" : PlayerId(trigger.Owner),bonuses,OrbCapture.CurrentOrbActivation(source)?.Id??0,origins,timing,
+            receiver==null?null:PlayerId(receiver),SourceInstance(source,sourcePlay));
     }
 }

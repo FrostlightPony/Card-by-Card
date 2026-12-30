@@ -208,6 +208,13 @@ public static partial class GameCapture
         ModRuntime.Touch();
     });
 
+    // Forced run endings can bypass CombatEnded entirely. Only close the
+    // active, matching room after RunManager has confirmed the outcome.
+    internal static void FinishCommandRoom()
+    {
+        if(Current is {Report.Completed:false} && state?.RunState.CurrentRoom is CombatRoom room)OnEnded(room);
+    }
+
     private static void OnEnded(CombatRoom room) => Observe(() =>
     {
         if (Current == null || !ReferenceEquals(room.CombatState, state)) return;
@@ -216,6 +223,7 @@ public static partial class GameCapture
         DeckCapture.SnapshotBattleEnd();
         RoundStateCapture.CaptureRoundState();
         Current.Report.Completed = true;
+        Current.Report.CommandEnd=CommandCapture.End();
         Current.Report.RestoreWaterfallHealth();
         Detach();
         ModRuntime.Finish(Current);

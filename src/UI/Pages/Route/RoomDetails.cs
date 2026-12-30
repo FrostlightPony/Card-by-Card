@@ -117,7 +117,15 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
         title.AddThemeFontSizeOverride("font_size",40);
         title.AddThemeColorOverride("font_color",ReportPalette.Ink);
         detail.AddChild(title);
-        if(stop.Room.RoomType=="Shop" && DrawShop(detail,stop,players))return;
+        if(stop.Room.CommandAct is {} act)DrawCommandVisit(detail,act,players,RouteNavigation.ActText(stop.Node.Act));
+        if(stop.Room.CommandVisit is {} visit)DrawCommandVisit(detail,visit,players);
+        if(stop.Room.RoomType=="Shop" && DrawShop(detail,stop,players))
+        {
+            if(stop.Room.CommandEffects is {Count:>0} entries)
+                overlay.Section(detail,"roomResults",ModText.Get("room.floorChanges"),g=>DrawCommandItems(g,entries,players),
+                    viewState:overlay.Navigation.RoomFolds());
+            return;
+        }
         var facts = new List<string>();
         if(!restDeck)facts.Add(RouteNavigation.FloorText(stop.Node.Floor));
         if(!restDeck && stop.Room.RoomType!="Unassigned") facts.Add(RouteNavigation.RoomName(stop.Room.RoomType));
@@ -158,7 +166,9 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
             bool singleRoom=stop.Node.Rooms.Count==1;
             var rewards=combat || treasure?new List<RouteRewardReport>():stop.Room.Rewards.GetValueOrDefault(p.PlayerId)?.ToList()??new();
             bool floorRewards=singleRoom && stop.Room.RoomType is "Event" or "Treasure" or "RestSite";
-            if(floorRewards && !treasure)rewards.AddRange(RouteRewards.FromFloorResults(p.Results,rewards));
+            var commandItems=RouteRewards.CommandItems(stop.Room,null,p.PlayerId).ToList();
+            var remaining=RouteResultReport.Remaining(p.Results,RouteRewards.NonRewards(stop.Room,null,p.PlayerId)).ToList();
+            if(floorRewards && !treasure)rewards.AddRange(RouteRewards.FromFloorResults(remaining,rewards));
             var options=RoomOptions(stop,p);
             var restActions=rest?stop.Room.RestActions.ToList():new();
             int healed=restActions.SelectMany(a=>a.Value).SelectMany(a=>a.Healing)
@@ -166,7 +176,7 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
             var upgrades=restActions.Where(a=>a.Key==p.PlayerId).SelectMany(a=>a.Value).SelectMany(a=>a.Cards)
                 .Where(c=>c.After!=null).GroupBy(c=>c.Before.CardId).ToDictionary(g=>g.Key,g=>g.Count());
             var results=new List<RouteResultReport>();
-            var floorResults=singleRoom?RouteResultReport.Remaining(p.Results,options.SelectMany(page=>page.Results)):RouteRewards.UnmatchedFloorResults(p.Results,stop.Node.Rooms
+            var floorResults=singleRoom?RouteResultReport.Remaining(remaining,options.SelectMany(page=>page.Results)):RouteRewards.UnmatchedFloorResults(remaining,stop.Node.Rooms
                 .SelectMany(room=>room.Rewards.GetValueOrDefault(p.PlayerId)??[]).Where(r=>!r.Recovered));
             foreach(var result in floorResults)
             {
@@ -188,7 +198,7 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
             }
             var entry=restDeck?stop.Room.EntryDecks?.GetValueOrDefault(p.PlayerId):null;
             bool hasChoices=options.Count>0 || rewards.Count>0 || restActions.Count>0;
-            if(!hasChoices && results.Count==0 && entry==null)continue;
+            if(!hasChoices && results.Count==0 && entry==null && commandItems.Count==0)continue;
             any=true;
             if(actors.Count>1)Text(detail,RoomPlayerName(players,p.PlayerId));
             bool projected=false;
@@ -210,17 +220,41 @@ internal sealed partial class RoomPage(CombatReportOverlay overlay)
                 if(restDeck)DrawChoices(detail);
                 else overlay.Section(detail,rest?"restDetails":"roomRewards",ModText.Get(rest?"room.restDetails":"room.rewards"),DrawChoices,viewState:overlay.Navigation.RoomFolds());
             }
-            if(results.Count>0)
+            if(results.Count>0 || commandItems.Count>0)
                 overlay.Section(detail,"roomResults", ModText.Get("room.floorChanges"),g=>
                 {
                     for(int i=0;i<results.Count;i++) DrawRoomResult(g,results[i],i);
+                    DrawCommandItems(g,commandItems,players);
                 },viewState:overlay.Navigation.RoomFolds());
         }
         if(!any && !combat)Text(detail,ModText.Get("room.noChoicesOrChangesRecorded"),true);
     }
 
+    internal void DrawCommandVisit(Container host,CommandVisit visit,List<PlayerReport> players,string? destination=null)
+    {
+        var line=new ReportDetailRow(host,CardEventGroups.Join(destination??"",RoomPlayerName(players,CommandSource.Account(visit.Issuer))),
+            ReportIcons.Metric("command"),()=>overlay.Contribution.OpenCommand(visit.Issuer),hint:visit.Command);
+        line.Target.Name="CommandVisit";
+    }
+
+    internal void DrawCommandItems(VBoxContainer host,List<StatEntry> entries,List<PlayerReport> players)
+    {
+        foreach(var e in entries)
+        {
+            var issuer=CommandSource.Issuer(e.PlayerId);
+            string title=RoomPlayerName(players,e.PlayerId);
+            if(e.Potion!=null)title=CardEventGroups.Join(title,e.Potion.Name);
+            if(e.RelicId!=null)title=CardEventGroups.Join(title,Name(e.RelicId));
+            var line=new ReportDetailRow(host,title,e.RelicId!=null?ItemTexture("relic",e.RelicId):
+                e.Potion!=null?ItemTexture("potion",e.Potion.Id):ReportIcons.Metric("command"),
+                ()=>overlay.Contribution.OpenCommand(issuer),hint:e.CommandAction?.Command);
+            CardDetails.AddMetricBadges(line.Metrics,[(e.Metric,MetricName(e.Metric),UtilityAmount(e.Metric,e.Amount))],[],issuer);
+        }
+    }
+
     internal static string RoomPlayerName(List<PlayerReport>? players,string id)
     {
+        if(CommandSource.IsAccount(id))return RoomPlayerName(players,CommandSource.Issuer(id))+"  "+ModText.Get("origin.console");
         var player=players?.Find(p=>p.Id==id);
         if(player==null)return id;
         return MemberName(players!,player);

@@ -29,7 +29,8 @@ internal static class BattleAssists
             if(round!=0 && hit.Round!=round)continue;
             if(!peers.Contains(hit.PlayerId) || hit.AttributionStatus is "limit" or "unresolved" ||
                 hit.Contributions.Count==0)continue;
-            var given=hit.Contributions.Where(c=>c.Amount>0 && c.PlayerId!=hit.PlayerId && peers.Contains(c.PlayerId)).ToList();
+            var given=hit.Contributions.Where(c=>c.Amount>0 && c.PlayerId!=hit.PlayerId &&
+                (peers.Contains(c.PlayerId) || !forDamageBar && CommandSource.IsAccount(c.PlayerId))).ToList();
             // Opposing modifiers can give a positive marginal larger than the entire hit.
             // That hit has no exact nonnegative split for a stacked bar.
             if(forDamageBar && given.Sum(c=>c.Amount)>hit.Blocked+hit.HpLoss)continue;

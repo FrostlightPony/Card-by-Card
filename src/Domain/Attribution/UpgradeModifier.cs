@@ -28,7 +28,7 @@ internal static class UpgradeModifier
     private static DamageModifier Factor(CardChangeReport c,decimal delta)=>new()
     {
         Source=c.Source,PlayerId=c.PlayerId,Additive=delta,
-        Owners=[new(){PlayerId=c.PlayerId,Source=c.Source,PlayId=c.PlayId,Amount=delta}]
+        Owners=[new(){PlayerId=c.PlayerId,Source=c.Source,PlayId=c.PlayId,Amount=delta,CommandAction=c.CommandAction}]
     };
 
     internal static DamageModifier? Block(BattleReport battle,CardPlayReport play,decimal basis)

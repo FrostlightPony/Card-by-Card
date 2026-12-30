@@ -123,10 +123,11 @@ public sealed class RunArchive : IRunArchive
         SaveHistory();
     }
 
-    public void SetConsoleDeck(List<ConsoleDeckCard>? cards)
+    public void SetConsoleDeck(List<ConsoleDeckCard>? cards,List<ConsoleItem>? items)
     {
-        if(folder==null || (Data.ConsoleDeck??[]).SequenceEqual(cards??[]))return;
+        if(folder==null || (Data.ConsoleDeck??[]).SequenceEqual(cards??[]) && (Data.ConsoleItems??[]).SequenceEqual(items??[]))return;
         Data.ConsoleDeck=cards;
+        Data.ConsoleItems=items;
         historyDirty=true;
         RequestHistorySave();
     }

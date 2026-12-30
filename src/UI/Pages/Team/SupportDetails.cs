@@ -26,7 +26,7 @@ internal sealed partial class TeamPage
     private static void HitCount(Container host,List<BattleReport> battles,string player,int count)=>
         CardDetails.AddMetricBadges(host,[("hitCount",ModText.Get("accolade.metric.hits"),SupportNumber(count))],battles,player);
 
-    private void DrawSupportDetails(VBoxContainer host,List<PlayerReport> players,
+    private void DrawSupportDetails(VBoxContainer host,List<PlayerReport> players,List<BattleReport> battles,
         List<(BattleReport Battle,TeamSupportEvent Event)> rows,string owner,string kind,string filter,Action clear)
     {
         // Keep the chart and the other columns alive, even in the two-column layout.
@@ -70,7 +70,7 @@ internal sealed partial class TeamPage
                 caption.Name="SupportPlayers";
                 caption.Alignment=HorizontalAlignment.Left;
                 caption.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
-                caption.Icon=overlay.CharacterPortrait(players.Find(p=>p.Id==peer)?.CharacterId??"");
+                caption.Icon=CommandSource.IsAccount(peer)?ReportIcons.Metric("command"):overlay.CharacterPortrait(players.Find(p=>p.Id==peer)?.CharacterId??"");
                 caption.ExpandIcon=caption.Icon!=null;
                 caption.AddThemeConstantOverride("icon_max_width",32);
                 ReportHints.Set(caption,direction+"\n"+ModText.Get("team.players"));
@@ -81,7 +81,8 @@ internal sealed partial class TeamPage
             {
                 path.ShowingItems=false;
                 Bar(direction,Peers,source.Total);
-                var title=new ReportDetailRow(host,origin,UtilityArt([battle],provider));
+                var title=new ReportDetailRow(host,origin,UtilityArt([battle],provider),
+                    SourceIdentity.Known(provider.Id)?()=>overlay.Contribution.OpenProvider(battles,provider,battle,e.SourcePlayId):null);
                 ReportInspection.BindSourceInspection(title.Target,provider.Id,TeamSupportHistory.SourceFace(battle,e));
                 if(kind=="bonusDamage")
                 {

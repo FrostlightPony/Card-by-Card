@@ -55,6 +55,11 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
             };
         }
 
+        if(overlay.scope==Scope.Run && overlay.Contribution.RunEnd is {} end)
+        {
+            var result=new ReportDetailRow(first,ContributionPage.EndName(end),null);
+            overlay.Contribution.CommandLink(result.Metrics,range.LastOrDefault(),end.Issuer,end.Command,showPlayer:true);
+        }
         if(overlay.Potion.HasPotionUsage(range))
             overlay.Section(first,"potionUsage",ModText.Get("potions.usage"),g=>overlay.Potion.DrawPotionPlayers(g,range,players),defaultOpen:false).Name="PotionUsage";
         if(overlay.scope==Scope.Run && overlay.selectedPlayer is {} smithOwner)overlay.Contribution.DrawSmithOverview(first,smithOwner);
@@ -93,7 +98,7 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
     private void DrawUnattributed(VBoxContainer host,List<BattleReport> range,List<PlayerReport> players)
     {
         var rows=range.SelectMany(b=>EnemyHealth.Unattributed(b,players)
-            .Select(row=>(Battle:b,row.Source,row.Enemy,row.Amount)));
+            .Select(row=>(Battle:b,row.Source,row.Enemy,row.Amount,row.MissingApplier)));
         foreach(var group in rows.GroupBy(row=>row.Enemy))
         {
             string key=group.Key?"overview.enemyEffectDamage":"overview.unattributedDamage";
@@ -101,11 +106,12 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
             CardDetails.AddMetricBadges(summary,[("damage",GameLabels.Damage,N(group.Sum(row=>row.Amount)))],range,"");
             overlay.Section(host,key,ModText.Get(key),body=>
             {
-                foreach(var (battle,source,_,amount) in group)
+                foreach(var (battle,source,_,amount,missingApplier) in group)
                 {
-                    string label=SourceIdentity.Known(source)?Display([battle],"",source):"";
+                    string label=SourceIdentity.Known(source)?EnemyVitalsText.Provider(battle,"",source):"";
                     string title=label.Length==0 || label==source || label==source[(source.IndexOfAny(['.',':'])+1)..]
                         ?BattleLabel(battle):GameLabels.Floor(battle.Floor)+"  "+label;
+                    if(missingApplier)title=CardEventGroups.Join(title,ModText.Get("damage.applierUnrecorded"));
                     var row=new ReportDetailRow(body,title,UtilityArt([battle],new("",source)));
                     CardDetails.AddMetricBadges(row.Metrics,[("damage",GameLabels.Damage,N(amount))],[battle],"");
                 }
@@ -241,6 +247,7 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
             rows.Add(id,(entry.Root,award,value,bar));
         }
 
+        VBoxContainer? commands=null;
         void Draw()
         {
             bool outgoing=overviewMetric==HudMetric.Contribution;
@@ -287,6 +294,33 @@ internal sealed partial class OverviewPage(CombatReportOverlay overlay)
                 if(row.Bar.GetIndex()!=slot)host.MoveChild(row.Bar,slot);
                 slot++;
             }
+            // Only real players compete for position and determine the bar scale.
+            var amounts=players.Select(p=>(Player:p,Value:Amount(CommandSource.Account(p.Id)))).Where(x=>x.Value>0).ToList();
+            if(commands!=null)
+            {
+                host.RemoveChild(commands);
+                commands.QueueFree();
+                commands=null;
+            }
+            if(amounts.Count==0)return;
+            commands=new VBoxContainer {Name="CommandTotals"};
+            host.AddChild(commands);
+            var summary=new HBoxContainer();
+            var icon=HudWorkspace.RankingIcon(overviewMetric);
+            var metric=overviewMetric;
+            ReportMetricBadge.Add(summary,"CommandTotal",icon,N(amounts.Sum(x=>x.Value)),20,OverviewTitle(metric));
+            var title=overlay.Section(commands,"commandRanking",ModText.Get("origin.console"),body=>
+            {
+                foreach(var (person,amount) in amounts)
+                {
+                    var entry=new ReportDetailRow(body,MemberName(players,person),overlay.CharacterPortrait(person.CharacterId),
+                        ()=>overlay.Contribution.OpenCommand(person.Id));
+                    entry.Target.SetMeta("player_id",person.Id);
+                    ReportMetricBadge.Add(entry.Metrics,"CommandValue",icon,N(amount),20,OverviewTitle(metric));
+                }
+            },defaultOpen:false,viewState:overviewFolds,headerIcon:ReportIcons.Metric("command"),headerRight:summary,
+                headerTint:ReportPalette.Paper.Lerp(ReportPalette.TriggerSource(CommandSource.Id),.15f),local:true);
+            title.Name="CommandRanking";
         }
         Draw();
         overlay.refreshPlayerStatistics=(current,latest)=>{scores=current;entries=latest;Draw();};

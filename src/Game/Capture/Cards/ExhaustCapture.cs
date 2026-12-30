@@ -17,10 +17,14 @@ namespace CombatStatistics.Game;
 
 internal static partial class CardCapture
 {
-    internal static void ClearExhaustScope()=>Exhausting.Value=null;
+    internal static void ClearExhaustScope()
+    {
+        Exhausting.Value=null;
+        DirectDelivery.Value=null;
+    }
 
     private sealed record ExhaustOperation(BattleLedger Ledger, CardModel Card, PileType From, bool Ethereal,
-        AbstractModel? Source, CardModel? Trigger, string PlayId)
+        AbstractModel? Source, CardModel? Trigger, string PlayId, string? Mechanism)
     {
         public bool Recorded { get; set; }
     }
@@ -38,7 +42,8 @@ internal static partial class CardCapture
             var from = card.Pile?.Type ?? PileType.None;
             var trigger = causedByEthereal ? null : Trigger();
             var source = causedByEthereal ? card : ImmediateSource(choiceContext, null) ?? trigger;
-            Exhausting.Value = new(Current, card, from, causedByEthereal, source, trigger, PlayId(trigger));
+            var mechanism=source==null?MechanismCapture.DirectMod(typeof(CardCmd),nameof(CardCmd.Exhaust)):null;
+            Exhausting.Value = new(Current, card, from, causedByEthereal, source, trigger, PlayId(trigger),mechanism);
         }
         private static void Finalizer(ExhaustOperation? __state) => Exhausting.Value = __state;
     }
@@ -75,6 +80,56 @@ internal static partial class CardCapture
 
     internal static readonly ConditionalWeakTable<CardModel,CardChangeReport> UnclassifiedDeliveries=new();
 
+    // The native overloads delegate to one another. Keep the original direct caller
+    // only for the supplied cards, until the game confirms the actual pile change.
+    private sealed record ModDelivery(BattleLedger Battle,CardModel[] Cards,string Source,bool Generated,PileType? Destination)
+    {
+        internal bool Includes(CardModel card)=>System.Array.Exists(Cards,c=>ReferenceEquals(c,card));
+    }
+    private static readonly AsyncLocal<ModDelivery?> DirectDelivery=new();
+
+    internal static string? DirectGeneration(CardModel card)=>DirectDelivery.Value is {Generated:true} delivery &&
+        ReferenceEquals(delivery.Battle,Current) && delivery.Includes(card)?delivery.Source:null;
+
+    [HarmonyPatch]
+    private static class AddingModCard
+    {
+        private static IEnumerable<MethodBase> TargetMethods()=>
+            AccessTools.GetDeclaredMethods(typeof(CardPileCmd)).FindAll(m=>
+                m.Name is nameof(CardPileCmd.AddGeneratedCardToCombat) or nameof(CardPileCmd.AddGeneratedCardsToCombat) ||
+                m.Name==nameof(CardPileCmd.Add) &&
+                m.GetParameters() is [{ParameterType:var cards},_,_,{ParameterType:var source},..] &&
+                (cards==typeof(CardModel) || cards==typeof(IEnumerable<CardModel>)) && source==typeof(AbstractModel));
+
+        private static bool NewCard(CardModel card)=>card!=null && !card.IsCanonical && card.Pile is not {Type:not PileType.None} &&
+            card.DeckVersion==null && ReferenceEquals(card.Owner?.Creature.CombatState,state);
+
+        private static void Prefix(MethodBase __originalMethod,object __0,object? __1,object? __3,out ModDelivery? __state)
+        {
+            __state=DirectDelivery.Value;
+            bool generated=__originalMethod.Name!=nameof(CardPileCmd.Add);
+            if(Current is not {} ledger || state==null || !generated && __3!=null || EffectSource()!=null || Trigger()!=null)return;
+            PileType? destination=__1 switch {PileType type=>type,CardPile pile=>pile.Type,_=>null};
+            // Moving an existing card can also settle a search, retrieval or exhaust.
+            // Only consider measured moves. A new card entering Exhaust is not a loss.
+            bool Candidate(CardModel card)=>NewCard(card) || !generated && card!=null && LiveCard(card) &&
+                (destination==PileType.Exhaust || destination==PileType.Hand && card.Pile?.Type is PileType.Draw or PileType.Discard ||
+                    destination==PileType.Draw && card.Pile?.Type==PileType.Discard);
+            // Never enumerate a lazy batch ahead of the game.
+            bool candidate=__0 switch
+            {
+                CardModel card=>__state?.Includes(card)!=true && Candidate(card),
+                CardModel[] array=>System.Array.Exists(array,Candidate),
+                List<CardModel> list=>list.Exists(Candidate),
+                _=>false
+            };
+            if(!candidate || MechanismCapture.DirectMod(typeof(CardPileCmd),__originalMethod.Name) is not {} source)return;
+            CardModel[] cards=__0 switch {CardModel card=>[card],CardModel[] batch=>[..batch],List<CardModel> list=>[..list],_=>[]};
+            DirectDelivery.Value=new(ledger,cards,source,generated,destination);
+        }
+        private static void Finalizer(ModDelivery? __state)=>DirectDelivery.Value=__state;
+    }
+
     // Native draws use the same Draw -> Hand movement as searches. A nested effect has its own frame.
     private static readonly AsyncLocal<Scope?> DrawingCards=new();
     internal static readonly AsyncLocal<Scope?> ExchangingCards=new();
@@ -98,7 +153,7 @@ internal static partial class CardCapture
     {
         private static void Prefix(ICombatState __0,CardModel __2)
         {
-            if(state!=null && ReferenceEquals(__0,state) && Frame?.Model is CardModel or RelicModel &&
+            if(state!=null && ReferenceEquals(__0,state) && (Frame?.Model is CardModel or RelicModel || MechanismCapture.CardChange(__2)!=null) &&
                 __2.Pile?.Type==PileType.Discard)
                 Observe(()=>RecordCardChange(__2,"cardDiscarded",0,1));
         }
@@ -120,15 +175,19 @@ internal static partial class CardCapture
                 retainedHand.Left(retainedId);
             if(__3==PileType.Hand && card.Pile?.Type!=PileType.Play)RetrievedCards.Remove(card);
             var provider=__4??Frame?.Model??Trigger();
-            if(__3==PileType.Draw && card.Pile?.Type==PileType.Hand && provider is CardModel or RelicModel &&
-                (__4!=null || Frame!=null && !ReferenceEquals(DrawingCards.Value,Frame)))
-                Observe(()=>RecordCardChange(card,"cardFetched",0,1,source:provider));
+            var mechanism=provider==null && DirectDelivery.Value is {Generated:false} delivery &&
+                ReferenceEquals(delivery.Battle,Current) && delivery.Destination==card.Pile?.Type &&
+                delivery.Includes(card)?delivery.Source:null;
+            if(__3==PileType.Draw && card.Pile?.Type==PileType.Hand && (mechanism!=null ||
+                provider is CardModel or RelicModel && (__4!=null || Frame!=null && !ReferenceEquals(DrawingCards.Value,Frame))))
+                Observe(()=>RecordCardChange(card,"cardFetched",0,1,source:provider,mechanism:mechanism));
             if(__3==PileType.None && card.Pile is {IsCombatPile:true} destination &&
                 card.DeckVersion==null && !DeckCapture.IsGenerated(card) && !DeckCapture.TransformOriginals.TryGetValue(card,out _) &&
-                provider is CardModel or RelicModel && !ReferenceEquals(card,provider) && Current is {} ledger)
+                (provider is CardModel or RelicModel || mechanism!=null) && !ReferenceEquals(card,provider) && Current is {} ledger)
                 Observe(()=>
                 {
-                    var change=new CardChangeReport {Source=Register(Owner(provider)!,provider),PlayerId=PlayerId(Owner(provider)!),
+                    var change=new CardChangeReport {Source=mechanism??Register(Owner(provider!)!,provider!),
+                        PlayerId=mechanism==null?PlayerId(Owner(provider!)!):"",
                         SourceCard=provider is CardModel c?DeckCapture.SnapshotCard(c):null,SourcePlayId=provider is CardModel played?PlayId(played):"",
                         RecipientId=PlayerId(card.Owner),Card=DeckCapture.SnapshotCard(card),Round=combatState.RoundNumber,Subject=destination.Type.ToString(),
                         Metric="combatCardAdded",After=1};
@@ -136,7 +195,7 @@ internal static partial class CardCapture
                     UnclassifiedDeliveries.AddOrUpdate(card,change);
                     ModRuntime.Touch();
                 });
-            if (__3==PileType.Discard && ShufflingPiles.Value==null && provider!=null && card.Owner is {} owner)
+            if (__3==PileType.Discard && ShufflingPiles.Value==null && (provider!=null || mechanism!=null) && card.Owner is {} owner)
             {
                 CardEffect? effect=card.Pile?.Type switch
                 {
@@ -147,7 +206,7 @@ internal static partial class CardCapture
                 if(effect is {} moved)Observe(()=>
                 {
                     if(card.Pile?.Type==PileType.Hand)RetrievedCards.Add(card);
-                    if(__4==null || ReferenceEquals(__4,Frame?.Model??Trigger()))ResourceCapture.Resource(owner,moved.Metric,1);
+                    if(__4==null || ReferenceEquals(__4,Frame?.Model??Trigger()))ResourceCapture.Resource(owner,moved.Metric,1,mechanism:mechanism);
                     else RuleContributionCapture.RuleAmount(__4,moved.Metric,1,Trigger(),owner);
                 });
             }
@@ -157,7 +216,7 @@ internal static partial class CardCapture
                 var op = OperationFor(card);
                 // A card created directly in the exhaust pile was never exhausted from a playable pile.
                 if (__3 == PileType.None && op == null) return;
-                RecordExhaustMove(card, __3, op, combatState.RoundNumber, combatState.CurrentSide);
+                RecordExhaustMove(card, __3, op, combatState.RoundNumber, combatState.CurrentSide,provider,mechanism);
             });
         }
     }
@@ -174,11 +233,13 @@ internal static partial class CardCapture
             RecordExhaustMove(entry.Card, op.From, op, state.RoundNumber, state.CurrentSide);
     }
 
-    private static void RecordExhaustMove(CardModel card, PileType from, ExhaustOperation? op, int round, CombatSide side)
+    private static void RecordExhaustMove(CardModel card, PileType from, ExhaustOperation? op, int round, CombatSide side,
+        AbstractModel? provider=null,string? mechanism=null)
     {
         if (Current == null || op?.Recorded == true || card.Owner == null) return;
         var trigger = op != null ? op.Trigger : Trigger();
-        var source = op != null ? op.Source : Frame?.Model;
+        var source = op != null ? op.Source : provider??Frame?.Model;
+        if(op!=null)mechanism=op.Mechanism;
         var sourceOwner = Owner(source);
         var triggerOwner = trigger?.Owner;
         // Native self-exhaust can run after OnPlay has cleared the trigger.
@@ -190,11 +251,12 @@ internal static partial class CardCapture
             Sequence = Current.Report.Exhausts.Count + 1, PlayerId = PlayerId(card.Owner), CardId = Register(card.Owner, card),
             InstanceId = Instance(card), Card = DeckCapture.SnapshotCard(card), UpgradeLevel = card.CurrentUpgradeLevel,
             DeckInstanceId = card.DeckVersion is { } deck ? Instance(deck) : "", Round = round, Side = side.ToString(),
-            FromPile = from.ToString(), Source = sourceOwner == null ? source?.Id.ToString() ?? "UNKNOWN" : Register(sourceOwner, source),
+            FromPile = from.ToString(), Source = sourceOwner == null ? source?.Id.ToString() ?? mechanism ?? "UNKNOWN" : Register(sourceOwner, source),
             SourcePlayerId = sourceOwner == null ? "" : PlayerId(sourceOwner), Trigger = trigger?.Id.ToString() ?? "",
             TriggerPlayerId = triggerOwner == null ? "" : PlayerId(triggerOwner),
             PlayId = play,
-            Reason = op?.Ethereal == true ? "ethereal" : ReferenceEquals(source, card) ? "self" : source == null ? "unknown" : "effect"
+            Reason = op?.Ethereal == true ? "ethereal" : ReferenceEquals(source, card) ? "self" :
+                mechanism!=null ? "mechanism" : source == null ? "unknown" : "effect"
         };
         if (!Current.RecordExhaust(item, true, "Exhaust")) return;
         if (op != null) op.Recorded = true;

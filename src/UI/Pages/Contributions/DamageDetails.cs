@@ -215,7 +215,7 @@ internal sealed partial class ContributionPage
             .Select((play,index)=>(Key:"play:"+play.Id,Number:index+1)).DistinctBy(play=>play.Key)
             .ToDictionary(play=>play.Key,play=>play.Number));
         var selectedChoices=details.Select(choices,selectedHit,index=>selectedHit=index,
-            choice=>playNumbers[choice.Battle].TryGetValue(choice.Play,out int number)?number:null,showPlays:focused?.Row.Plays!=0);
+            choice=>playNumbers[choice.Battle].TryGetValue(choice.Play,out int number)?number:null,showPlays:focused?.Row.Plays>0);
         if(selectedChoices.Count==0)return;
         // One settlement can contribute to several plays. Reunite its selected shares
         // for the All plays view without duplicating either its hit count or its shares.
@@ -305,7 +305,7 @@ internal sealed partial class ContributionPage
                 {
                     string owner=ownerGroup.Key==overlay.selectedPlayer?ModText.Get("damage.self"):
                         battles.SelectMany(b=>b.Players).Where(p=>p.Id==ownerGroup.Key)
-                            .Select(PlayerLabel).FirstOrDefault()??ModText.Get("common.unknownSource");
+                            .Select(PlayerLabel).FirstOrDefault()??ModText.Get("common.playerUnrecorded");
                     string ownerKey=key+":owner:"+ownerGroup.Key;
                     overlay.Section(details,ownerKey,owner,ownerBody=>
                     {
@@ -347,6 +347,17 @@ internal sealed partial class ContributionPage
             AddChargeDamage(row.Metrics,battles,h.PlayerId,title,chargeDamage);
             DrawHitOutcome(group,h,battles);
             return;
+        }
+        foreach(var origin in h.Contributions.Concat(h.DamageOwners).Where(p=>p.Amount>0 && CommandSource.IsAccount(p.PlayerId))
+            .GroupBy(p=>(p.PlayerId,p.EffectSource,p.CommandAction)))
+        {
+            var line=new HBoxContainer();
+            group.AddChild(line);
+            var issuer=CommandSource.Issuer(origin.Key.PlayerId);
+            CommandLink(line,selectedBattle,issuer,origin.Key.CommandAction?.Command,showPlayer:selectedBattle.Players.Count>1);
+            string effect=origin.Key.EffectSource;
+            if(effect.Length>0)Text(line,Display([selectedBattle],issuer,effect));
+            CardDetails.AddMetricBadges(line,[("damage",GameLabels.Damage,N(origin.Sum(c=>c.Amount)))],[selectedBattle],issuer);
         }
         if (TryRenderPayout(group,battles,selectedBattle,h,id,focused?.Row,shares)) return;
         bool throughTrigger=h.Trigger==id && (focused==null?
@@ -414,7 +425,7 @@ internal sealed partial class ContributionPage
     private bool TryRenderPayout(VBoxContainer group, List<BattleReport> battles, BattleReport battle, HitReport hit,string card,DeckCardRow? focus,List<Contribution>? shares=null)
     {
         bool Applied(Contribution p)=>p.PlayerId==overlay.selectedPlayer && focus!.Matches(battle,
-            CardBreakdown.CardSource(battle,p.PlayerId,p.Source),p.PlayId);
+            CardBreakdown.CardSource(battle,p.PlayerId,p.Source),p.PlayId,p.SourceInstanceId??"");
         var view = StatusPayoutView.For(battle,hit,overlay.selectedPlayer!,card,
             shares!=null?p=>shares.Contains(p):focus!=null?p=>StatusPayoutView.Matches(battle,hit,p,overlay.selectedPlayer!,card,focus):null);
         if (view == null) return false;
@@ -429,6 +440,7 @@ internal sealed partial class ContributionPage
         Text(group,ModText.Get("damage.rawDamage") + raw);
         var names = view.Selected.GroupBy(p => (p.PlayerId,p.Source)).Select(g =>
             (focus!=null && g.All(Applied) && g.Key.Source==card ? UtilityCardName(focus,card,focus.UpgradeLevel) :
+                !SourceIdentity.Known(g.Key.Source) && view.SelectedStacks.HasValue?ModText.Get("damage.applierUnrecorded"):
                 Display(battles,g.Key.PlayerId,g.Key.Source)) + (view.SelectedStacks.HasValue ?
                 " " + StackAmount(g.Sum(p => p.StatusStacks!.Value)) : ""));
         string explanation = string.Join(" + ", names);

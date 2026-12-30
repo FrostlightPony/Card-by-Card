@@ -115,6 +115,8 @@ internal sealed class PotionPage(CombatReportOverlay overlay)
                         string moment=CardEventGroups.Join(RouteNavigation.FloorText(use.Floor),use.Round is {} round
                             ?ModText.Get("navigation.currentTurn",round):use.Battle==null && !use.Recovered?"":ModText.Get("potions.roundUnknown"));
                         var entry=new ReportDetailRow(list,moment,null,compact:true);
+                        if(use.CommandIssuer is {} issuer)
+                            overlay.Contribution.CommandLink(entry.Metrics,use.Battle,issuer,use.Command,instance:use.InstanceId);
                         if(use.TargetId!=null || use.Target.Length>0)
                         {
                             var targets=players.Where(p=>use.TargetId!=null?p.Id==use.TargetId:p.Name==use.Target)

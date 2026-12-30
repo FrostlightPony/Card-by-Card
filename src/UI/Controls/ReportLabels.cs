@@ -13,6 +13,8 @@ internal static class ReportLabels
 {
     internal static string Display(List<BattleReport> battles, string playerId, string source)
     {
+        if(SourceIdentity.ModId(source) is {} mod)return mod;
+        if(source==CommandSource.Id)return ModText.Get("origin.console");
         string? recordedName=null;
         foreach (var battle in battles)
         {
@@ -46,6 +48,8 @@ internal static class ReportLabels
     // which creature applied it. The target's HP belongs only to the recorded target.
     internal static string EffectName(string id,string? label=null)
     {
+        if(SourceIdentity.ModId(id) is {} mod)return mod;
+        if(id==CommandSource.Id)return ModText.Get("origin.console");
         if(id.Equals("ORB.PLASMA",StringComparison.OrdinalIgnoreCase) ||
             id.Equals("ORB:PLASMA",StringComparison.OrdinalIgnoreCase))
             return GameLabels.OrbName(Name("ORB.PLASMA_ORB"));
@@ -121,6 +125,7 @@ internal static class ReportLabels
         "cardCostDecrease" => ModText.Get("metric.cardCostDecrease"),
         "cardUpgraded" => ModText.Get("metric.cardUpgraded"),
         "cardEnchanted" => ModText.Get("metric.cardEnchanted"),
+        "cardAfflicted" or "cardRemoved"=>ModText.Get("metric."+key),
         "cardTransformed" => ModText.Get("metric.cardTransformed"),
         "cardDamageIncrease" => ModText.Get("metric.cardDamageIncrease"),
         "cardDamageDecrease" => ModText.Get("metric.cardDamageDecrease"),

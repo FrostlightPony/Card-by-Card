@@ -23,11 +23,12 @@ namespace CombatStatistics.Game;
 
 internal static class SettledRuleCapture
 {
-    private static void SettledResource(AbstractModel? source,Player player,string metric,int amount,PotionModel? potion=null,string? relicId=null)
+    private static void SettledResource(AbstractModel? source,Player player,string metric,int amount,PotionModel? potion=null,RelicModel? relic=null)
     {
+        if(source==null && CommandCapture.Item(player,metric,amount,potion,relic))return;
         if(amount<=0 || source==null || Owner(source)?.RunState!=player.RunState)return;
         if(state!=null && ReferenceEquals(state,player.Creature.CombatState))RuleContributionCapture.RuleAmount(source,metric,amount,Trigger(),player);
-        else if(source is CardModel or RelicModel or PotionModel)RuleContributionCapture.RoomMetric(source,player,metric,amount,source is PotionModel?potion:null,relicId);
+        else if(source is CardModel or RelicModel or PotionModel)RuleContributionCapture.RoomMetric(source,player,metric,amount,source is PotionModel?potion:null,relic==null?null:SourceId(relic));
     }
 
     internal sealed class GoldReceipt(Player player)
@@ -161,7 +162,7 @@ internal static class SettledRuleCapture
         {
             var source=Frame?.Model??ResourceCapture.RoomEffectSource.Value;
             if(!__state && !ReferenceEquals(source,__0) && __instance.Relics.Contains(__0))
-                Observe(()=>SettledResource(source,__instance,"relicGained",1,relicId:SourceId(__0)));
+                Observe(()=>SettledResource(source,__instance,"relicGained",1,relic:__0));
         }
     }
 
@@ -172,7 +173,11 @@ internal static class SettledRuleCapture
         private static void Postfix(Player __instance,RelicModel __0,bool __state)
         {
             if(__state && !__instance.Relics.Contains(__0))
-                Observe(()=>SettledResource(Frame?.Model??ResourceCapture.RoomEffectSource.Value,__instance,"relicRemoved",1));
+                Observe(()=>
+                {
+                    SettledResource(Frame?.Model??ResourceCapture.RoomEffectSource.Value,__instance,"relicRemoved",1,relic:__0);
+                    CommandInventory.Forget(__0);
+                });
         }
     }
 
@@ -432,6 +437,8 @@ internal static class SettledRuleCapture
         private static void Prefix(decimal __1,Player __2,AbstractModel? __3)
         {
             if((__3??Frame?.Model??Trigger()) is {} source)Observe(()=>RuleContributionCapture.RuleAmount(source,"forge",__1,Trigger(),__2));
+            else if(__1>0 && MechanismCapture.Resource(__2,"forge") is {} mod)
+                Observe(()=>RecordEffect(PlayerId(__2),mod,"","forge",__1));
         }
     }
 

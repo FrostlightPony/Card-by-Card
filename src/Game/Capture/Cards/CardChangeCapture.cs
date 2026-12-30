@@ -16,27 +16,36 @@ internal static partial class CardCapture
 {
     // A canonical card, deck snapshot or newly constructed preview can run the same setters.
     // Only a card in a live combat pile can be the target of a recorded change.
-    private static bool CanRecordCardChange(CardModel card) => Frame!=null && LiveCard(card);
+    private static bool CanRecordCardChange(CardModel card) => (Frame!=null || CommandCapture.Provider("cardUpgraded")!=null ||
+        CommandCapture.Provider("cardEnchanted")!=null || CommandCapture.Provider("cardAfflicted")!=null || MechanismCapture.CardChange(card)!=null) && LiveCard(card);
     private static bool LiveCard(CardModel card) =>
         state!=null && !card.IsCanonical && card.Pile?.Type is
             (PileType.Hand or PileType.Draw or PileType.Discard or PileType.Play or PileType.Exhaust) &&
         ReferenceEquals(card.Owner?.Creature.CombatState,state);
 
     internal static CardChangeReport? RecordCardChange(CardModel target,string metric,decimal before,decimal after,
-        DeckCardSnapshot? beforeCard=null,string subject="",CardModel? original=null,AbstractModel? source=null)
+        DeckCardSnapshot? beforeCard=null,string subject="",CardModel? original=null,AbstractModel? source=null,string? mechanism=null)
     {
         source??=Frame?.Model;
         if(before==after || Current==null || state==null)return null;
         bool stat=CardChangeReport.IsBaseValue(metric);
         var owner=stat && EnemySource(source)?null:Owner(source);
-        if(owner==null && !stat || owner!=null && !ReferenceEquals(owner.Creature.CombatState,state))return null;
+        var command=source==null?CommandCapture.Provider(metric is "cardRemoved" or "deckRemoved"?"remove_card":metric):null;
+        if(stat && source==null)command??=CommandCapture.Provider("cardEnchanted")??CommandCapture.Provider("cardAfflicted");
+        if(source==null && command==null)
+        {
+            mechanism??=MechanismCapture.CardChange(original??target);
+            if(mechanism!=null)owner=target.Owner;
+        }
+        if(owner==null && !stat && command==null || owner!=null && !ReferenceEquals(owner.Creature.CombatState,state))return null;
         var play=owner==null?null:ExecutingPlay.Value;
         string playId=play!=null && PlayInstances.TryGetValue(play,out var id)?id:"";
         var initial=original??target;
         bool generated=DeckCapture.IsGenerated(initial) || DeckCapture.IsGenerated(target);
         var deck=generated?null:initial.DeckVersion;
         var change=new CardChangeReport {
-            PlayerId=owner==null?"":PlayerId(owner), Source=source==null?"UNKNOWN":Register(owner,source),
+            CommandAction=command==null?null:CommandCapture.For(command),
+            PlayerId=command??(owner==null?"":PlayerId(owner)), Source=command!=null?CommandSource.Id:source==null?mechanism??"UNKNOWN":Register(owner,source),
             SourceCard=source is CardModel card?DeckCapture.SnapshotCard(card):null,
             Trigger=playId.Length>0?play!.Card.Id.ToString():"",
             TriggerPlayerId=playId.Length>0?PlayerId(play!.Card.Owner):"", PlayId=playId,Round=state.RoundNumber,

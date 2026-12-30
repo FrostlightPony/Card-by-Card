@@ -143,6 +143,7 @@ internal sealed partial class ReportAccolades
             Total=Scores.Values.Sum(s=>s.Dealt);
             Plays=battle.Plays.Where(p=>p.PlayerId==owner && p.Id.Length>0).DistinctBy(p=>p.Id).ToList();
             Team=TeamSupportHistory.Read(battle).Where(e=>e.GiverId!=e.RecipientId &&
+                !CommandSource.IsAccount(e.GiverId) && !CommandSource.IsAccount(e.RecipientId) &&
                 (e.GiverId==owner || e.RecipientId==owner)).ToList();
             Rounds=(battle.Rounds??[]).OrderBy(r=>r.Number).ToList();
             if(Rounds.Where((r,i)=>r.Partial || r.Number!=i+1).Any())Rounds.Clear();

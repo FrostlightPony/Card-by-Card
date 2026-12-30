@@ -53,13 +53,18 @@ internal sealed partial class ContributionPage
         var count=PlaySubtitle(plays,byPlays);
         if(face==null)return count;
         string origin=CaptionOrigin(face,owner);
+        return ProviderSubtitle(RankingOrigin(battles,face,owner,origin,out var teammate),teammate,origin,count);
+    }
+
+    private Control ProviderSubtitle(string text,PlayerReport? teammate,string origin,Control? count=null)
+    {
         const int size=16, gap=4;
-        var caption=ReportSelectionRow.Subtitle(RankingOrigin(battles,face,owner,origin,out var teammate),size);
+        var caption=ReportSelectionRow.Subtitle(text,size);
         caption.Name="ContributionCardOrigin";
         caption.AddThemeColorOverride("font_color",OriginColor(origin));
         var line=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
         line.AddThemeConstantOverride("separation",12);
-        line.AddChild(count);
+        if(count!=null)line.AddChild(count);
         var source=line;
         int available=142;
         if(teammate!=null && overlay.CharacterPortrait(teammate.CharacterId) is {} portrait)
@@ -139,16 +144,24 @@ internal sealed partial class ContributionPage
             if(stacked)summary.AddChild(count);
             else belowTitle=count;
         }
+        else if(row.ReceivedBy!=null)
+        {
+            var players=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
+            var provider=ProviderSubtitle(RoomPage.RoomPlayerName(players,source.Owner),players.Find(p=>p.Id==source.Owner),"team");
+            if(stacked)summary.AddChild(provider);
+            else belowTitle=provider;
+        }
         var caption=new HFlowContainer {Name="UtilitySummary",Alignment=stacked && face==null?FlowContainer.AlignmentMode.Begin:FlowContainer.AlignmentMode.End,
             SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,MouseFilter=Control.MouseFilterEnum.Ignore};
         summary.AddChild(caption);
-        var badge=!ambiguous && partTitle==null && mode==Page.Contributions && family==null?overlay.Accolades.SourceBadge(row,select!):null;
+        var badge=row.ReceivedBy==null && row.Commands==null && !ambiguous && partTitle==null && mode==Page.Contributions && family==null?overlay.Accolades.SourceBadge(row,select!):null;
         if(family==null)badge=CardDetails.FaceBadges(face,battles,source.Owner,badge);
         var icon=ambiguous?ReportIcons.Metric("unknownCopy"):art;
         string heading=title.Text;
         if(!ambiguous && face!=null && partTitle==null)
             heading=family!=null?FamilyHeading(battles,family):SourceTitle(battles,row,withBadges:true,showOrigin:false).Text;
         var name=entry.AddTitle(heading,icon,iconSize:new Vector2(56,42),badge:badge,belowTitle:belowTitle);
+        if(source.Id==CommandSource.Id)name.AddThemeColorOverride("font_color",OriginColor("console"));
         if(!stacked)line.AddChild(summary);
         if(ambiguous)name.AddThemeColorOverride("font_color",ReportPalette.Muted);
         summary.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
@@ -222,7 +235,13 @@ internal sealed partial class ContributionPage
             void Open()
             {
                 var destination=MetricPage(metric.Kind);
-                if(row.Card is {} card)overlay.DeckLinks.FocusContributionCard(card,destination);
+                if(row.ReceivedBy!=null)
+                {
+                    overlay.Navigation.RememberReport();
+                    overlay.Navigation.SetPage(destination);
+                    SelectContributionSource(row);
+                }
+                else if(row.Card is {} card)overlay.DeckLinks.FocusContributionCard(card,destination);
                 else OpenContributionSource(source,destination);
                 if(destination==Page.Utility)effectFilter=metric.Kind;
                 if(destination==Page.Block && BlockSortKeys.Contains(metric.Kind))blockSort=metric.Kind;

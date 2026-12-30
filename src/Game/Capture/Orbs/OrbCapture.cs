@@ -77,14 +77,15 @@ internal static partial class OrbCapture
         return null;
     }
 
-    private static OrbCause? CauseOfOrb(OrbModel? acting=null,AbstractModel? source=null)
+    private static OrbCause? CauseOfOrb(OrbModel? acting=null,AbstractModel? source=null,Player? recipient=null,string metric="")
     {
         if(source==null)
             for(var frame=Frame;frame!=null;frame=frame.Parent)
                 if(!ReferenceEquals(frame.Model,acting)){source=frame.Model;break;}
         var trigger=Trigger();
         source??=trigger;
-        if(source==null)return null;
+        if(source==null)return recipient!=null && MechanismCapture.Resource(recipient,metric) is {} mechanism
+            ? new OrbCause {PlayerId=PlayerId(recipient),Source=mechanism}:null;
         var owner=Owner(source);
         return new() {
             PlayerId=owner==null?"":PlayerId(owner), Source=owner==null?SourceId(source):Register(owner,source),
@@ -110,10 +111,11 @@ internal static partial class OrbCapture
         // object to reorder a queue and evoking with dequeue=false do not.
         string id=Register(recipient,orb);
         int round=recovering?HistoryRound?.GetValue(entry) as int? ?? 0:state!.RoundNumber;
-        var observed=Current!.ObserveOrb(PlayerId(recipient),id,round,recovering?null:CauseOfOrb());
+        string metric=OrbChannels.Metric(id);
+        var observed=Current!.ObserveOrb(PlayerId(recipient),id,round,recovering?null:CauseOfOrb(recipient:recipient,metric:metric));
         if(!recovering)observed.ChannelSlot=OrbSlot(orb);
         OrbInstances[orb]=observed;
-        ResourceCapture.Resource(recipient,OrbChannels.Metric(id),1);
+        ResourceCapture.Resource(recipient,metric,1);
     }
 
     internal static OrbActivationReport? CurrentOrbActivation(AbstractModel? source)
@@ -358,6 +360,27 @@ internal static partial class OrbCapture
         private static void Finalizer(string? __state)=>OrbTurnPhase.Value=__state;
     }
 
+    // The runtime can inline the small queue mutator into AddSlots. Observe
+    // the settled command too, but never book the same queue change twice.
+    [HarmonyPatch]
+    private static class OrbSlotCommand
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(OrbCmd),nameof(OrbCmd.AddSlots));
+            yield return AccessTools.Method(typeof(OrbCmd),nameof(OrbCmd.RemoveSlots));
+        }
+        private static void Prefix(Player __0,out (OrbQueue Queue,int Before,int Index)? __state)=>
+            __state=Current!=null && __0.PlayerCombatState?.OrbQueue is {} queue
+                ?(queue,queue.Capacity,Current.Report.OrbSlotChanges.Count):null;
+        private static void Postfix(Player __0,(OrbQueue Queue,int Before,int Index)? __state)
+        {
+            if(__state is not {} start || Current==null || start.Queue.Capacity==start.Before ||
+                Current.Report.OrbSlotChanges.Skip(start.Index).Any(c=>c.PlayerId==PlayerId(__0)))return;
+            OrbCapacity.Record(__0,start.Queue,start.Before);
+        }
+    }
+
     [HarmonyPatch]
     private static class OrbCapacity
     {
@@ -367,16 +390,18 @@ internal static partial class OrbCapture
             yield return AccessTools.Method(typeof(OrbQueue),nameof(OrbQueue.RemoveCapacity));
         }
         private static void Prefix(OrbQueue __instance,out int __state)=>__state=__instance.Capacity;
-        private static void Postfix(OrbQueue __instance,Player ____owner,int __state)
+        private static void Postfix(OrbQueue __instance,Player ____owner,int __state)=>Record(____owner,__instance,__state);
+        internal static void Record(Player owner,OrbQueue queue,int before)
         {
-            int after=__instance.Capacity;
-            if(Current==null || state==null || __state==after || !ReferenceEquals(____owner.Creature.CombatState,state) ||
-                !ReferenceEquals(____owner.PlayerCombatState?.OrbQueue,__instance))return;
+            int after=queue.Capacity;
+            if(Current==null || state==null || before==after || !ReferenceEquals(owner.Creature.CombatState,state) ||
+                !ReferenceEquals(owner.PlayerCombatState?.OrbQueue,queue))return;
             Observe(()=>
             {
-                Current.Report.OrbSlotChanges.Add(new() {PlayerId=PlayerId(____owner),Round=state.RoundNumber,
-                    Before=__state,After=after,Cause=CauseOfOrb()});
-                ResourceCapture.Resource(____owner,after>__state?"orbSlotsGained":"orbSlotsLost",Math.Abs(after-__state));
+                string metric=after>before?"orbSlotsGained":"orbSlotsLost";
+                Current.Report.OrbSlotChanges.Add(new() {PlayerId=PlayerId(owner),Round=state.RoundNumber,
+                    Before=before,After=after,Cause=CauseOfOrb(recipient:owner,metric:metric)});
+                ResourceCapture.Resource(owner,metric,Math.Abs(after-before));
             });
         }
     }

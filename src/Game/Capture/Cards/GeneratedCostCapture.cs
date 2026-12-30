@@ -22,6 +22,7 @@ internal static partial class CardCapture
     {
         internal readonly HashSet<CardModel> Created=new(ReferenceEqualityComparer.Instance);
         internal readonly Dictionary<CardModel,CostCandidate> Candidates=new(ReferenceEqualityComparer.Instance);
+        internal Dictionary<CardModel,GeneratedCardReport>? ModCreations;
     }
     private static readonly ConditionalWeakTable<CardModel,List<CostAdjustment<CostOrigin>>> UnplacedCosts=new();
     internal static readonly AsyncLocal<GeneratedCostBatch?> AddingGenerated=new();

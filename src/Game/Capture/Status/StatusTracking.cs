@@ -34,6 +34,7 @@ internal static partial class StatusTracking
     {
         public readonly List<RuleContributionCapture.Adjustment> Steps=new();
         public CardPlay? CreditedPlay;
+        public string? Mechanism;
     }
     internal static readonly AsyncLocal<Application?> Applying = new();
     private static readonly AsyncLocal<IReadOnlyList<Creature>?> Doomed = new();
@@ -45,6 +46,8 @@ internal static partial class StatusTracking
         public int Remaining, HpAfter, MaxHp;
         public DamageCapture.DamagePass? Pass;
         public bool Doom;
+        public (string? Issuer,string? Kind) Command;
+        public CommandVisit? Action;
     }
     private static readonly List<Loss> Losses = new();
     internal static string ActorId(Creature creature) => creature.Side == CombatSide.Enemy ? EnemyId(creature) : "ally-" + creature.CombatId;
@@ -93,14 +96,20 @@ internal static partial class StatusTracking
                 m.GetParameters().Any(p => p.Name == "power"));
             yield return AccessTools.Method(typeof(PowerCmd), nameof(PowerCmd.ModifyAmount));
         }
-        private static void Prefix(PlayerChoiceContext choiceContext, PowerModel power, Creature? applier, CardModel? cardSource, out Application? __state)
+        private static void Prefix(MethodBase __originalMethod,PlayerChoiceContext choiceContext, PowerModel power, Creature? applier, CardModel? cardSource, out Application? __state)
         {
             __state = Applying.Value;
             var source = ImmediateSource(choiceContext,cardSource);
-            if (state != null) Applying.Value = new Application(power, source, applier, Trigger(),
+            if(state==null)return;
+            var trigger=Trigger();
+            var application=new Application(power, source, applier, trigger,
                 source is CardModel && cardSource==null && Frame?.OriginPlayId==null,
                 power as TemporaryStrengthPower ?? __state?.TemporaryStrength ?? Frame?.Model as TemporaryStrengthPower,
                 source is PowerModel parent && !ReferenceEquals(parent,power)?PowerOrigins(parent):null);
+            if(source==null && trigger==null && applier?.Player!=null && ReferenceEquals(applier.CombatState,state) &&
+                CommandCapture.Execution==null)
+                application.Mechanism=MechanismCapture.DirectMod(typeof(PowerCmd),__originalMethod.Name);
+            Applying.Value=application;
         }
         private static void Finalizer(Application? __state) => Applying.Value = __state;
     }
@@ -126,6 +135,17 @@ internal static partial class StatusTracking
     {
         if(__result && (int)__4!=(int)__2 && Applying.Value is {} apply && ReferenceEquals(apply.Power,__0))
             apply.Steps.Add(new(__instance,(int)__2,(int)__4));
+    }
+
+    private static void CommandPower(PowerModel power,Creature target,int before,int after)
+    {
+        if(Current==null || before==after || CommandCapture.Provider("power")==null ||
+            CommandCapture.Execution is not {} action)return;
+        bool enemy=target.Side==CombatSide.Enemy;
+        string recipient=enemy?EnemyId(target):PlayerOf(target) is {} owner?PlayerId(owner):ActorId(target);
+        (Current.Report.CommandPowers??=[]).Add(new(action,SourceId(power),StatusKey(power),recipient,enemy,
+            Current.CurrentRound,before,after));
+        ModRuntime.Touch();
     }
 
     private static void RecordStatus(PowerModel power, int delta)
@@ -157,7 +177,7 @@ internal static partial class StatusTracking
             ? EffectSourceTracker.Snapshot(Current!,targetId,status,power.Amount-delta) : null;
         var trigger = selfApplied || growth!=null ? null : context==null ? Trigger() : context.Trigger;
         string id = SourceId(power);
-        string sourceId = player != null && source != null ? Register(player, source) : source != null ? SourceId(source) : id;
+        string sourceId = player != null && source != null ? Register(player, source) : source != null ? SourceId(source) : context?.Mechanism??id;
         if (power is StrengthPower && target.Side == CombatSide.Enemy)
         {
             // Strength is a net value. A player can prevent damage even when the
@@ -173,7 +193,15 @@ internal static partial class StatusTracking
         string triggerOwner = trigger == null ? "" : PlayerId(trigger.Owner);
         string triggerPlay = PlayId(trigger);
         string sourcePlay = SourcePlay(source);
+        var sourceInstance=SourceInstance(source,sourcePlay);
         var inherited=delta>0?growth??context?.Origins:null;
+        if(source==null && trigger==null && CommandCapture.Provider("power") is {} command)
+        {
+            CommandPower(power,target,power.Amount-delta,power.Amount);
+            if(delta>0)inherited=[new(){PlayerId=command,Source=CommandSource.Id,Amount=delta,EffectSource=id,
+                CommandAction=CommandCapture.Execution}];
+            else RecordEffect(command,CommandSource.Id,"","powerStacksReduced",-delta,recipient:PlayerOf(target) is {} affected?PlayerId(affected):null);
+        }
         var reaction=EnemyReactions.ReactionFrom(source);
         EnemyReactions.TrackReactionStacks(power,delta,context,source);
         if(power is VulnerablePower && target.Player!=null && delta>0 && reaction!=null &&
@@ -188,10 +216,10 @@ internal static partial class StatusTracking
             else if(inherited is {Count:>0})
                 foreach(var origin in BattleLedger.Allocate(inherited,delta).Where(p=>p.PlayerId.Length>0 && p.Source.Length>0))
                     Current!.ChangeStatus(ActorId(target),DamageCapture.StrengthGrants,origin.PlayerId,origin.Source,origin.Amount,
-                        triggerId,triggerOwner,origin.PlayId,triggerPlay);
-            else if(player!=null && source!=null)
+                        triggerId,triggerOwner,origin.PlayId,triggerPlay,origin.SourceInstanceId);
+            else if(player!=null && (source!=null || context?.Mechanism!=null))
                 Current!.ChangeStatus(ActorId(target),DamageCapture.StrengthGrants,PlayerId(player),sourceId,delta,
-                    triggerId,triggerOwner,sourcePlay,triggerPlay);
+                    triggerId,triggerOwner,sourcePlay,triggerPlay,sourceInstance);
         }
         var recipient = PlayerOf(target);
         bool friendlyBuff = recipient != null && power.TypeForCurrentAmount == PowerType.Buff;
@@ -210,7 +238,7 @@ internal static partial class StatusTracking
             else if(player!=null)
             {
                 Register(player,power);
-                RecordBenefit(new(PlayerId(player),sourceId,sourcePlay,triggerOwner,triggerId,triggerPlay),
+                RecordBenefit(new(PlayerId(player),sourceId,sourcePlay,triggerOwner,triggerId,triggerPlay,sourceInstance),
                     effect,gained,recipientId,id);
             }
         }
@@ -231,10 +259,10 @@ internal static partial class StatusTracking
             foreach(var origin in BattleLedger.Allocate(inherited,delta))
                 Current!.ChangeStatus(targetId,status,origin.PlayerId,origin.Source,origin.Amount,
                     trigger?.Id.ToString()??origin.Trigger,trigger==null?origin.TriggerPlayerId:triggerOwner,
-                    origin.PlayId,trigger==null?origin.TriggerPlayId:triggerPlay);
+                    origin.PlayId,trigger==null?origin.TriggerPlayId:triggerPlay,origin.SourceInstanceId);
         }
         else Current!.ChangeStatus(targetId,status,player==null?"":PlayerId(player),sourceId,delta,
-            triggerId,triggerOwner,sourcePlay,triggerPlay);
+            triggerId,triggerOwner,sourcePlay,triggerPlay,sourceInstance);
         ModRuntime.Touch();
     }
 
@@ -250,6 +278,7 @@ internal static partial class StatusTracking
                 if (!ReferenceEquals(target?.CombatState,state) || !target.CombatId.HasValue) return;
                 // Knockdown, among others, has separately-owned simultaneous instances.
                 string key = StatusKey(__instance);
+                if(!target.Powers.Contains(__instance))CommandPower(__instance,target,__instance.Amount,0);
                 if(EnemyReactions.IsTracked(__instance))
                     EnemyReactions.ConsumeReactionStacks(__instance,__instance.Amount,__instance.Amount,EnemyReactions.ReactionFrom(Frame?.Model));
                 if (__instance is StrengthPower && __instance.Amount != 0 && target.Side == CombatSide.Enemy)
@@ -309,6 +338,8 @@ internal static partial class StatusTracking
         if(before==after || !enemy.CombatId.HasValue || Current==null)return;
         Losses.Add(new Loss {Enemy=enemy,TargetId=EnemyId(enemy),Round=Current.CurrentRound,
             Remaining=before-after,HpAfter=after,MaxHp=enemy.MaxHp,Pass=DamageCapture.Pass.Value,
+            Command=CommandCapture.Provider("damage")==null?CommandCapture.HealthChange(before,after):default,
+            Action=CommandCapture.Execution,
             Doom=after==0 && Doomed.Value?.Contains(enemy)==true});
     }
 
@@ -347,7 +378,8 @@ internal static partial class StatusTracking
         if(Current!=null)
             foreach(var loss in Losses)
                 (Current.Report.EnemyHpChanges??=[]).Add(new(loss.TargetId,loss.Round,
-                    loss.HpAfter+loss.Remaining,loss.HpAfter,loss.MaxHp));
+                    loss.HpAfter+loss.Remaining,loss.HpAfter,loss.MaxHp)
+                    {CommandIssuer=loss.Command.Issuer,Command=loss.Command.Kind,CommandAction=loss.Command.Issuer==null?null:loss.Action});
         Losses.Clear();
     }
 

@@ -100,6 +100,10 @@ public sealed class BattleReport : IJsonOnDeserialized
     public List<HitReport> Hits { get; set; } = new();
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public List<EnemyHpChange>? EnemyHpChanges { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandEnd {get;set;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<CommandPowerChange>? CommandPowers {get;set;}
     public List<CardPlayReport> Plays { get; set; } = new();
     public List<GeneratedCardReport> GeneratedCards { get; set; } = new();
     public List<CardChangeReport> CardChanges { get; set; } = new();
@@ -155,14 +159,30 @@ public sealed record PlayerVitals(int Hp,int MaxHp,int Gold);
 // Round snapshots cannot distinguish damage followed by healing from an untouched turn.
 public sealed class CombatLife
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public List<CommandHealthChange>? Commands {get;set;}
     public int Lost {get;set;}
     public int Healed {get;set;}
     public int DeathsPrevented {get;set;}
     public List<int> RevivedRounds {get;set;} = new();
 }
 
+public sealed record CommandHealthChange(string Issuer,string Command,int? Round,int Before,int After)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;set;}
+}
+
 // Health transitions without a matching damage result. Never add these to damage or hit counts.
-public sealed record EnemyHpChange(string TargetId,int? Round,int Before,int After,int MaxHp);
+public sealed record EnemyHpChange(string TargetId,int? Round,int Before,int After,int MaxHp)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;set;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommandIssuer { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? Command { get; init; }
+}
 
 public sealed class EnemyReport
 {
@@ -189,8 +209,13 @@ public sealed class RelicReport
 
 public enum EffectTiming { Unspecified = 0, OnPlay = 1, TurnStart = 2, Deferred = 3 }
 
+public sealed record CommandPowerChange(CommandVisit Action,string Power,string Instance,string Recipient,bool Enemy,
+    int? Round,int Before,int After);
+
 public sealed class StatEntry
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;set;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public string? RelicId { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -229,6 +254,10 @@ public sealed class SourceReport
 
 public sealed class HitReport
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceInstanceId { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;set;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool EnemyEffect { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -281,6 +310,10 @@ public sealed class FormulaStep
 
 public sealed class Contribution
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceInstanceId { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;set;}
     // On a block balance this identifies the settlement that produced this shield.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public int OrbActivationId { get; set; }
@@ -299,6 +332,8 @@ public sealed class Contribution
 
 public sealed class GeneratedCardReport
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceInstanceId { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public string? ConsolePile { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -323,6 +358,8 @@ public sealed class GeneratedCardReport
 
 public sealed class CardChangeReport
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;set;}
     internal bool IsCombatTransform=>Metric=="cardTransformed" && Before!=After &&
         RecipientId.Length>0 && Card.InstanceId.Length>0 && BeforeCard is {} before &&
         before.InstanceId!=Card.InstanceId;

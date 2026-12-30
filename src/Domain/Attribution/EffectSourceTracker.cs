@@ -21,8 +21,9 @@ internal static class EffectSourceTracker
         var parts = ledger.SourceParts(target, status);
         if (parts.Count == 0) return null;
         var known = parts.Sum(part => part.Amount);
-        var snapshot = BattleLedger.Allocate(parts, known);
-        if (stacks > known) snapshot.Add(new Contribution { Amount = stacks - known });
+        decimal missing=EffectMetrics.Uncovered(stacks,known);
+        var snapshot = BattleLedger.Allocate(parts,missing==0 && stacks>0?stacks:known);
+        if (missing>0) snapshot.Add(new Contribution { Amount=missing });
         return snapshot;
     }
 }

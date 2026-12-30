@@ -62,7 +62,6 @@ internal static partial class CardCapture
     {
         string recipient=PlayerId(player);
         var report=Current!.Report;
-        var changes=report.CardChanges;
         var retainedByPower=new List<CardModel>();
         var seen=new HashSet<CardModel>(ReferenceEqualityComparer.Instance);
         bool recorded=false;
@@ -80,10 +79,8 @@ internal static partial class CardCapture
                 continue;
             }
             var instance=Instance(card);
-            var change=changes.FindLast(c=>c.RecipientId==recipient && c.Card?.InstanceId==instance &&
-                (c.Metric is "keyword:Retain" or "removedKeyword:Retain" ||
-                 c.Metric=="turnKeyword:Retain" && c.Round==state!.RoundNumber));
-            if(change is not {Metric:"keyword:Retain" or "turnKeyword:Retain"})
+            var change=KeywordOrigin.Active(report,recipient,card.Id.ToString(),instance,state!.RoundNumber,"Retain");
+            if(change==null)
             {
                 // An inherent keyword is evidence for the retained card itself, not for a teammate's hand buff.
                 if(card.Keywords.Contains(CardKeyword.Retain) &&

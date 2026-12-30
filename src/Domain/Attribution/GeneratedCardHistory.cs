@@ -11,6 +11,7 @@ internal static class GeneratedCardHistory
         if(card.CreatedByEnemy || card.Source is "POWER.AEONGLASS_DOMINION_POWER" or
             "POWER.WITHERING_PRESENCE_POWER" or "POWER.AEONGLASS_DOMINION" or "POWER.WITHERING_PRESENCE")
             return "enemy";
+        if(card.PlayerId.Length==0 && SourceIdentity.ModId(card.Source)!=null)return "mechanism";
         return card.PlayerId.Length==0 || card.Source is "" or "UNKNOWN"?"unknown":"player:"+card.PlayerId;
     }
 

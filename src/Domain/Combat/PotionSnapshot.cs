@@ -4,4 +4,8 @@ namespace CombatStatistics.Core;
 public sealed record PotionSnapshot(string Id,string Name,string Description)
 {
     public string InstanceId { get; init; }="";
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommandIssuer { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAction {get;init;}
 }

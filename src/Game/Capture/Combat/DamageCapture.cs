@@ -37,6 +37,7 @@ internal static class DamageCapture
         internal readonly HashSet<DamageResult> Observed = new(ReferenceEqualityComparer.Instance);
         internal HashSet<DamageResult>? ObservedHarmfulCards;
         internal AbstractModel? Source;
+        internal string? Mechanism;
         internal AbstractModel? SelfDamageSource;
         internal EnemyReactions.EnemyReaction? ReactionHit;
         internal Creature? MaxHpClampTarget;
@@ -107,11 +108,14 @@ internal static class DamageCapture
         {
             __state = Pass.Value;
             if (state == null) return;
-            var source = ImmediateSource(choiceContext,cardSource);
+            var source = ImmediateSource(choiceContext,cardSource)??cardPlay?.Card;
+            var trigger = cardPlay?.Card ?? Trigger();
             Pass.Value = new DamagePass { Source = source, ReactionHit=EnemyReactions.ReactionFrom(source),
                 SelfDamageSource = Frame?.Model is EnchantmentModel { HasCard:true } enchant && ReferenceEquals(enchant.Card,cardSource) ? enchant : source,
                 MaxHpClampTarget = SelfHpLossCapture.MaxHpChange.Value is {} change && ReferenceEquals(change.Parent,__state) ? change.Target : null,
-                Trigger = cardPlay?.Card ?? Trigger(), Play = cardPlay ?? ExecutingPlay.Value, Dealer = dealer, Raw = amount,
+                Trigger = trigger, Play = cardPlay ?? ExecutingPlay.Value, Dealer = dealer, Raw = amount,
+                Mechanism = source==null && trigger==null && CommandCapture.Execution==null && dealer?.Player!=null &&
+                    ReferenceEquals(dealer.CombatState,state)?MechanismCapture.DirectMod(typeof(CreatureCmd),nameof(CreatureCmd.Damage)):null,
                 FromPlayHook=Frame is {PlayHook:{} hook} frame && ReferenceEquals(frame.Model,source) &&
                     ReferenceEquals(hook,cardPlay??ExecutingPlay.Value),
                 Origins=source is PowerModel power?PowerOrigins(power):null,

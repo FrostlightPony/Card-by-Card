@@ -55,8 +55,74 @@ internal sealed partial class ContributionPage
         }
         if(selectedOnly)return rows;
         foreach(var (key,result) in book)
-            rows.Add(WithResults(new(key.Source,null,[],[]),result,credit));
+        {
+            bool incoming=key.Source.Owner!=owner;
+            if(incoming && credit)continue;
+            rows.Add(WithResults(new(key.Source,null,[],[]){ReceivedBy=incoming?owner:null},result,credit));
+        }
         return rows;
+    }
+
+    internal void OpenProvider(List<BattleReport> battles,UtilitySource source,BattleReport battle,string play,bool focusEffect=false)
+    {
+        if(source.Id==CommandSource.Id)
+        {
+            OpenCommand(CommandSource.Issuer(source.Owner));
+            return;
+        }
+        if(source.Id.StartsWith("CARD.",StringComparison.Ordinal))
+        {
+            var cards=overlay.reports.Contributions(battles,source.Owner,splitGeneratedBySource:true);
+            var exact=cards.Find(c=>c.Row.CardId==source.Id && play.Length>0 &&
+                c.Row.Played.Any(p=>p.Battle==battle && p.Play.Id==play && p.Play.PlayerId==source.Owner));
+            if(exact!=null)
+            {
+                overlay.DeckLinks.FocusContributionCard(exact,Page.Contributions,owner:source.Owner);
+                if(focusEffect)
+                {
+                    utilityDetailSelection.Requested=true;
+                    utilityDetailSelection.Battle=battle;
+                    utilityDetailSelection.Play="play:"+play;
+                    var row=new ContributionSource(source,exact,[],[]);
+                    string key=PlayDetailKey(row,Page.Utility);
+                    sourceFolds[$"sourceGroup:{Page.Utility}:{key}"]=true;
+                    playDetailFolds[key]=true;
+                }
+                return;
+            }
+        }
+        OpenContributionSource(source,Page.Contributions,rememberSource:true);
+    }
+
+    private void DrawReceived(VBoxContainer content,VBoxContainer? trends,List<BattleReport> battles,ContributionSource row)
+    {
+        var players=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
+        var giver=row.Source.Owner;
+        string direction=RoomPage.RoomPlayerName(players,giver)+" → "+RoomPage.RoomPlayerName(players,row.ReceivedBy!);
+        var lines=row.Results!.Lines;
+        var link=new ReportDetailRow(content,direction,overlay.CharacterPortrait(players.Find(p=>p.Id==giver)?.CharacterId??""),
+            ()=>OpenProvider(battles,row.Source,lines[0].Battle,lines[0].Play));
+        link.Target.Name="ContributionProvider";
+        link.Target.SetMeta("player_id",giver);
+        link.Target.SetMeta("recipient_id",row.ReceivedBy!);
+        var category=overlay.page is Page.Block or Page.Utility?overlay.page:MetricPage(lines[0].Metric);
+        var selection=category==Page.Block?blockDetailSelection:utilityDetailSelection;
+        DrawSourceTrend(trends??content,battles,row,overlay.page==Page.Contributions?null:category,selection);
+        var shown=lines.Where(l=>(selection.Battle==null || selection.Battle==l.Battle) &&
+            (selection.AllRounds || selection.Round==l.Round) && (overlay.page==Page.Contributions ||
+                MetricPage(l.Metric)==category && (category!=Page.Utility || l.Metric==effectFilter)));
+        foreach(var fight in shown.GroupBy(l=>l.Battle))
+        {
+            if(battles.Count>1)Text(content,BattleLabel(fight.Key),true);
+            foreach(var group in fight.GroupBy(l=>(l.Round,l.Play)).OrderBy(g=>g.Key.Round))
+            {
+                string turn=group.Key.Round is int n?GameLabels.Turn(n):ModText.Get("damage.unknownRound");
+                var line=new ReportDetailRow(content,turn,UtilityArt([fight.Key],row.Source),
+                    ()=>OpenProvider(battles,row.Source,fight.Key,group.Key.Play));
+                CardDetails.AddMetricBadges(line.Metrics,group.GroupBy(l=>l.Metric).Select(g=>
+                    (g.Key,UtilityMetricName(g.Key,battles,row.Source),UtilityAmount(g.Key,g.Sum(l=>l.Actual)))),[fight.Key],giver);
+            }
+        }
     }
 
     private static ContributionSource WithResults(ContributionSource row,SourceResults results,bool credit)
@@ -124,7 +190,7 @@ internal sealed partial class ContributionPage
                 if(segment.Shares.Count==1 && share.Owner==source.Owner)break;
                 players??=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
                 var player=players.Find(p=>p.Id==share.Owner);
-                string name=player==null?ModText.Get("common.unknownSource"):MemberName(players,player);
+                string name=player==null?ModText.Get("common.playerUnrecorded"):MemberName(players,player);
                 if(segment.Shares.Count==1)caption=name+"  "+caption;
                 else (details??=[]).Add(new(name,overlay.CharacterPortrait(player?.CharacterId??""),format(share.Amount)));
             }

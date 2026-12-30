@@ -5,6 +5,11 @@ namespace CombatStatistics.Core;
 // Keep source resolution independent of the page that consumes an archived effect.
 internal static class SourceIdentity
 {
+    private const string ModPrefix="MOD_MECHANIC.";
+    internal static string ModMechanic(string id)=>ModPrefix+id;
+    internal static string? ModId(string source)=>source.Length>ModPrefix.Length &&
+        source.StartsWith(ModPrefix,StringComparison.Ordinal)?source[ModPrefix.Length..]:null;
+
     internal static bool Known(string? source)=>!string.IsNullOrEmpty(source) && source!="UNKNOWN";
 
     internal static string CanonicalRelic(string id)

@@ -402,7 +402,7 @@ public sealed partial class CombatReportOverlay
             var visitorIds=visited.Node.Players.Select(p=>p.PlayerId).Concat(visited.Room.PlayerVitals.Keys)
                 .Concat(visited.Room.PlayerPotions.Keys)
                 .Concat(visited.Room.EntryDecks?.Keys.AsEnumerable()??[])
-                .Concat(visited.Room.CardChanges.Select(c=>c.PlayerId)).Concat(visited.Room.CardEffects.Select(e=>e.PlayerId))
+                .Concat(visited.Room.CardChanges.Select(c=>CommandSource.Issuer(c.PlayerId))).Concat(visited.Room.CardEffects.Select(e=>e.PlayerId))
                 .Concat(visited.Room.RelicCardChanges.Select(c=>c.PlayerId)).Concat(visited.Room.RelicEffects.Select(e=>e.PlayerId))
                 .Concat(visited.Room.PotionEffects.Select(e=>e.PlayerId))
                 .Concat(visited.Room.PotionEffects.Select(e=>e.RecipientId).OfType<string>())
@@ -442,7 +442,7 @@ public sealed partial class CombatReportOverlay
         if(stop!=null)Route.DrawRouteStops(stop);
         var entries=range.SelectMany(b=>b.Entries).ToList();
         var myEntries=entries.Where(e=>e.PlayerId==selectedPlayer).ToList();
-        var unknown=Sum(entries.Where(e=>!players.Any(p=>p.Id==e.PlayerId)),"damage");
+        var unknown=Sum(entries.Where(e=>!CommandSource.IsAccount(e.PlayerId) && !players.Any(p=>p.Id==e.PlayerId)),"damage");
         Navigation.UpdateContext(range,players);
         Navigation.reportBack.Visible=Navigation.reportTrail.Count>0;
         Navigation.reportBack.AccessibilityName=ModText.Get("navigation.previous");
@@ -489,7 +489,9 @@ public sealed partial class CombatReportOverlay
         List<ContributionPage.ContributionSource> sources=[];
         if(ContributionPage.IsContributionPage(page) && !singleRoom)
         {
-            if(selectedPlayer!=null && range.Count>0)sources=Contribution.ContributionSources(range,selectedPlayer);
+            if(selectedPlayer!=null && (range.Count>0 || Route.scopedStops.Any(s=>s.Room.CommandEffects?.Count>0 ||
+                s.Room.CardChanges.Any(c=>CommandSource.IsAccount(c.PlayerId)))))
+                sources=Contribution.ContributionSources(range,selectedPlayer);
             sources=Contribution.DrawContributionTabs(range,myEntries,sources);
         }
         if(page==Page.Accolades)
@@ -552,7 +554,7 @@ public sealed partial class CombatReportOverlay
             if(roomDeck!=null)Rooms.DrawRoomCardEffects(deck.RoomDetails,stop!,selectedPlayer!);
             else Rooms.DrawRangeRoomCards(deck.RoomDetails,range,selectedPlayer!);
         }
-        else if (range.Count==0)
+        else if (range.Count==0 && !(page==Page.Contributions && sources.Any(r=>r.Commands!=null)))
         {
             scroll.VerticalScrollMode=ScrollContainer.ScrollMode.Auto;
             Text(content,Route.encounterRange?.RouteOnly>0 || missingFights.Count>0?ModText.Get("overview.battleDetailsUnavailable"):
@@ -741,7 +743,8 @@ public sealed partial class CombatReportOverlay
         return players.FirstOrDefault(p=>p.Id==liveId)?.Id??players[0].Id;
     }
 
-    internal Color ReportPlayerColor(string id)=>ReportPalette.Player(reportSeats.GetValueOrDefault(id,-1));
+    internal Color ReportPlayerColor(string id)=>id==CommandSource.Id || CommandSource.IsAccount(id)?
+        ReportPalette.TriggerSource(CommandSource.Id):ReportPalette.Player(reportSeats.GetValueOrDefault(id,-1));
     internal PlayerDamageBar PlayerBars(List<PlayerReport> players)=>new(this,players,reportSeats);
 
     // Use the run's original order, even if a later encounter omits or reorders teammates.

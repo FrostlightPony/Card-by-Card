@@ -12,7 +12,7 @@ public interface IRunArchive
     void Finish(BattleReport battle);
     void Abort(BattleReport battle);
     bool SetRoute(List<RouteNodeReport> nodes);
-    void SetConsoleDeck(List<ConsoleDeckCard>? cards);
+    void SetConsoleDeck(List<ConsoleDeckCard>? cards,List<ConsoleItem>? items);
     void SetOutcome(RunOutcome outcome,string runMode="",int? ascension=null);
     void SaveActive();
     void Close();

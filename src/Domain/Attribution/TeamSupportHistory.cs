@@ -182,5 +182,5 @@ internal static class TeamSupportHistory
     }
 
     private static bool BetweenTeammates(string giver,string recipient,decimal amount) =>
-        amount>0 && !string.IsNullOrEmpty(giver) && !string.IsNullOrEmpty(recipient) && giver!=recipient;
+        amount>0 && !string.IsNullOrEmpty(giver) && !string.IsNullOrEmpty(recipient) && CommandSource.Issuer(giver)!=recipient;
 }

@@ -90,7 +90,7 @@ internal static class PotionProjection
     }
 
     internal sealed record Use(int Floor,int? Round,string Target,int Count,bool Recovered,
-        BattleReport? Battle=null,string InstanceId="",string? FromTeammate=null,string? TargetId=null);
+        BattleReport? Battle=null,string InstanceId="",string? FromTeammate=null,string? TargetId=null,string? CommandIssuer=null,string? Command=null);
     internal sealed record Gain(int Floor,int? Round,string Giver,string Receiver,string Source,PotionSnapshot? Potion,decimal Amount=1);
     internal sealed record Row(UtilitySource Source,List<Use> Uses,List<StatEntry> Effects,List<UtilityEffect> Details,
         List<(BattleReport Battle,CardChoiceReport Choice)> Choices,List<Gain> Gains)
@@ -115,7 +115,7 @@ internal static class PotionProjection
             }
             if(u.PlayerId!=owner && target!=owner)return;
             uses.Add((u.PotionId,new Use(floor,u.Round>0?u.Round:null,u.TargetName,1,false,battle,
-                u.Potion?.InstanceId??"",u.PlayerId==owner?null:u.PlayerId,target)));
+                u.Potion?.InstanceId??"",u.PlayerId==owner?null:u.PlayerId,target,u.Potion?.CommandIssuer,u.Potion?.CommandAction?.Command)));
         }
         foreach(var b in battles)
             foreach(var use in b.PotionUses)AddUse(use,b.Floor,b);

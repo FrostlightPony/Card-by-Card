@@ -205,11 +205,24 @@ public static class ModRuntime
 
     private static RunOutcome HistoryOutcome(RunHistory history) => history.Win?RunOutcome.Victory:RunOutcome.Defeat;
 
+    internal static void RecordCommandOutcome(bool won,CommandVisit action)
+    {
+        if(session.Data.CommandEnd!=null)return;
+        session.Data.CommandEnd=action;
+        session.SetOutcome(won?RunOutcome.Victory:RunOutcome.Defeat);
+        Revision++;
+    }
+
     internal static void RecordRunOutcome(RunHistory history)
     {
         var key=HistoryKey(history);
         if(key!=SelectedRunKey && key!=session.Data.NativeResumeKey)return;
-        Guard(()=>session.SetOutcome(HistoryOutcome(history),HistoryMode(history),history.Ascension));
+        Guard(()=>
+        {
+            var outcome=HistoryOutcome(history);
+            if(outcome!=RunOutcome.Unknown)session.Data.CommandEnd??=Game.CommandCapture.Outcome(outcome==RunOutcome.Victory);
+            session.SetOutcome(outcome,HistoryMode(history),history.Ascension);
+        });
         Revision++;
     }
 
@@ -254,8 +267,10 @@ public static class ModRuntime
     }
 
     internal static void SetPartyCheckpoint(string? checkpoint) => session.Data.PartyCheckpoint=checkpoint;
+    internal static IReadOnlyList<ConsoleItem>? ConsoleItems => session.Data.ConsoleItems;
+    internal static CommandVisit? CommandEnd => session.Data.CommandEnd;
     internal static IReadOnlyList<ConsoleDeckCard>? ConsoleDeck => session.Data.ConsoleDeck;
-    internal static void SetConsoleDeck(List<ConsoleDeckCard>? cards) => Guard(()=>session.SetConsoleDeck(cards));
+    internal static void SetConsoleDeck(List<ConsoleDeckCard>? cards,List<ConsoleItem>? items) => Guard(()=>session.SetConsoleDeck(cards,items));
 
     internal static void SetRoute(List<RouteNodeReport> route) =>
         Guard(() => { if (session.SetRoute(route)) { Revision++; RouteRevision++; } });

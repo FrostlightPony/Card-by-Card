@@ -96,7 +96,8 @@ internal static class UtilityProjection
                 effects.Add(new(battle,Source(player,before.CardId,before),change.Source,"receivedTransform",1,
                     change.Trigger,change.TriggerPlayerId,"",change.PlayId,Change:change,
                     SourceInstanceId:before.InstanceId.Length>0?before.InstanceId:change.DeckInstanceId));
-            if(change.PlayerId!=player)continue;
+            if(change.PlayerId!=player && !(change.PlayerId.Length==0 && change.RecipientId==player &&
+                change.Metric=="combatCardAdded" && SourceIdentity.ModId(change.Source)!=null))continue;
             decimal amount=ExtraPlay.IsMetric(change.Metric)?1:Math.Abs(change.After-change.Before);
             var key=(SourceKey(player,change.Source),change.Metric);
             detailed[key]=detailed.GetValueOrDefault(key)+amount;
@@ -120,14 +121,15 @@ internal static class UtilityProjection
             var key=(g.Source,g.CardId);
             if(unlinked.TryGetValue(key,out var amount))unlinked[key]=Math.Max(0,amount-g.Amount);
         }
-        foreach(var g in battle.GeneratedCards.Where(g=>g.PlayerId==player && g.Amount>0))
+        foreach(var g in battle.GeneratedCards.Where(g=>g.Amount>0 && (g.PlayerId==player ||
+            g.RecipientId==player && GeneratedCardHistory.CreatorGroup(g)=="mechanism")))
         {
             if(g.CopiedFrom!=null)
                 effects.Add(new(battle,Source(player,g.Source,play:g.PlayId),g.Source,"cardCopied",g.Amount,
                     g.Trigger,"",g.PlayId,"",Generated:g));
             var key=(SourceKey(player,g.Source),"generated");
             detailed[key]=detailed.GetValueOrDefault(key)+g.Amount;
-            if(g.RecipientId.Length>0 && g.RecipientId!=g.PlayerId)continue;
+            if(g.RecipientId.Length>0 && g.RecipientId!=player)continue;
             decimal amount=g.Amount;
             if(g.RecipientId.Length==0)
             {
@@ -161,21 +163,24 @@ internal static class UtilityProjection
         foreach(var g in effects.Where(e=>e.Metric is "generated" or "cardGiven")
             .GroupBy(e=>(SourceKey(player,e.Original),e.Metric)))
             detailed[g.Key]=Math.Max(detailed.GetValueOrDefault(g.Key),g.Sum(e=>e.Amount));
-        foreach(var e in battle.Exhausts)
+        foreach(var original in battle.Exhausts)
         {
+            var e=original.Resolve(battle);
             bool owned=e.SourcePlayerId==player || e.SourcePlayerId.Length==0 && e.PlayerId==player;
-            bool self=e.Reason is "self" or "ethereal";
             if(e.PlayerId==player)
-                effects.Add(new(battle,Source(player,e.CardId,e.Card),e.Source,self?"selfExhaust":"receivedExhaust",1,
-                    e.Trigger,e.TriggerPlayerId,"",index.ExhaustPlay(e),Exhausted:e,SourceInstanceId:e.InstanceId));
-            if(owned)
+                effects.Add(new(battle,Source(player,e.CardId,e.Card),e.Source,e.Self?"selfExhaust":"receivedExhaust",1,
+                    e.Trigger,e.TriggerPlayerId,"",e.GrantedEthereal==true?"":index.ExhaustPlay(e),Exhausted:e,SourceInstanceId:e.InstanceId));
+            if(owned && !e.Self)
+                effects.Add(new(battle,Source(player,e.Source,play:e.PlayId),e.Source,"exhaust",1,
+                    e.Trigger,e.TriggerPlayerId,e.PlayId,"",Exhausted:e));
+            // The ledger of an older report still has the self-exhaust entry.
+            if(original.SourcePlayerId==player || original.SourcePlayerId.Length==0 && original.PlayerId==player)
             {
-                if(!self)
-                    effects.Add(new(battle,Source(player,e.Source,play:e.PlayId),e.Source,"exhaust",1,
-                        e.Trigger,e.TriggerPlayerId,e.PlayId,"",Exhausted:e));
-                var key=(SourceKey(player,e.Source),"exhaust");
+                var key=(SourceKey(player,original.Source),"exhaust");
                 detailed[key]=detailed.GetValueOrDefault(key)+1;
             }
+            if(owned && original!=e && RelicProjection.Id(battle,player,e.Source) is {} relic)
+                detailed[(relic,"exhaust")]=detailed.GetValueOrDefault((relic,"exhaust"))+1;
         }
         // Detailed instances and the aggregate entries describe the same actions.
         // Preserve a legacy total when only part of its card list was captured.

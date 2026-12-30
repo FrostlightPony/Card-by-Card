@@ -42,7 +42,7 @@ internal static class MetricIconStyles
             "extraRestUsed","freeTravel","mapLinkRemoved","mapRoomChanged","mapRoomRemoved","questComplete",
             "questVisit","restOption","roomTypeAdded","roomTypeRemoved"]),
         new("encounters",["weakMonster","strongMonster","eliteMonster","bossMonster"]),
-        new("stats",["accolades","teammates","targets","growth","effects","kills","rounds","statistics","unknownSource"])
+        new("stats",["accolades","teammates","targets","growth","effects","kills","rounds","statistics","unknownSource","command"])
     ];
 
     private static readonly Dictionary<string,string> GroupOf=Groups

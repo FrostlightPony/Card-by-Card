@@ -22,7 +22,13 @@ internal static class ReportPages
             if(sequence)
             {
                 number.CustomMinimumSize=new(Math.Max(58,18+count.ToString().Length*12),34);
-                number.AddThemeStyleboxOverride("normal",new StyleBoxEmpty());
+                if(index<0)
+                {
+                    number.CustomMinimumSize+=new Vector2(60,0);
+                    number.PlaceholderText=ModText.Get("details.total",count);
+                    number.AddThemeColorOverride("font_placeholder_color",ReportPalette.Muted);
+                }
+                number.AddThemeStyleboxOverride("normal",index<0?new StyleBoxEmpty():Plate(ReportPalette.Selected,ReportPalette.GoldLine,5));
                 number.AddThemeStyleboxOverride("focus",Plate(ReportPalette.Paper,ReportPalette.GoldLine,5));
                 number.AddThemeColorOverride("font_color",ReportPalette.Accent);
             }
@@ -35,6 +41,7 @@ internal static class ReportPages
             };
             ReportHints.Set(number,number.AccessibilityName);
             host.AddChild(number);
+            if(sequence && index<0)return;
         }
         var position=HudRankings.HudText((editable?"":(index+1)+" ")+"/ "+count,18);
         if(sequence)
@@ -56,7 +63,7 @@ internal static class ReportPages
             var selector=RoomPage.RoomMenuButton(line,"SelectAll",all,index<0,()=>pick(-1));
             selector.CustomMinimumSize=new(110,36);
             selector.AddThemeFontSizeOverride("font_size",18);
-            selector.Flat=true;
+            selector.Flat=index>=0;
         }
         Move(line,"‹","inspection.previous",index<0?count-1:index-1,index,count,pick);
         Position(line,index,count,pick,sequence:true);

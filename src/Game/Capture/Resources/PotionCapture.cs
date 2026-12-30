@@ -23,6 +23,7 @@ internal static class PotionCapture
     private static readonly Dictionary<PotionModel,int> usedPotionSlots=new();
     // A bottle can survive combat and the reward screen. Keep its identity without retaining old runs.
     private static readonly ConditionalWeakTable<PotionModel,string> potionInstances=new();
+    internal static void RestoreBottle(PotionModel bottle,string instance)=>potionInstances.AddOrUpdate(bottle,instance);
 
     // Install the existing async model scope before the first use, including potions
     // obtained during combat. OnUse owns the effect; the wrapper also runs other hooks.
@@ -74,7 +75,8 @@ internal static class PotionCapture
         try { name=potion.Title.GetFormattedText(); }
         catch(Exception) { }
         var instance=potionInstances.GetValue(potion,static _=>Guid.NewGuid().ToString("N"));
-        return new(SourceId(potion),name,description) {InstanceId=instance};
+        var action=CommandInventory.Origin(potion);
+        return new(SourceId(potion),name,description) {InstanceId=instance,CommandIssuer=action?.Issuer,CommandAction=action};
     }
 
     internal static List<PotionSnapshot?> ReadInventory(Player player)=>
@@ -111,8 +113,12 @@ internal static class PotionCapture
     [HarmonyPatch(typeof(Player),nameof(Player.AddPotionInternal))]
     private static class PotionAdded
     {
-        private static void Postfix(Player __instance,PotionModel __0)=>Observe(()=>
+        [HarmonyPriority(Priority.First)]
+        private static void Postfix(Player __instance,PotionModel __0,MegaCrit.Sts2.Core.Entities.Potions.PotionProcureResult __result)=>Observe(()=>
         {
+            if(!__result.success || __instance.GetPotionSlotIndex(__0)<0)return;
+            if(CommandCapture.Provider("potion")!=null && CommandCapture.Execution is {} action)
+                CommandInventory.Remember(__0,action);
             if(state==null){PotionInventoryChanged(__instance);return;}
             if(!state.RunState.Players.Contains(__instance) || Current==null || Current.Report.Completed)return;
             var round=Current.Report.Rounds?.Find(r=>r.Number==Current.CurrentRound);

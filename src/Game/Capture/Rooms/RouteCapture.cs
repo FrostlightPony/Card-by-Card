@@ -30,8 +30,10 @@ internal static partial class RoomCapture
     {
         private static void Prefix(IRunState __0,AbstractRoom __1)=>Observe(()=>
         {
-            if(__1 is CombatRoom or MapRoom || __0.CurrentMapPointHistoryEntry?.Rooms.LastOrDefault() is not {} visit ||
-                ReferenceEquals(visit,restoredVisit) || visit.RoomType!=__1.RoomType || EntryDecks.TryGetValue(visit,out _))return;
+            if(__1 is MapRoom || __0.CurrentMapPointHistoryEntry?.Rooms.LastOrDefault() is not {} visit ||
+                ReferenceEquals(visit,restoredVisit) || visit.RoomType!=__1.RoomType)return;
+            CommandCapture.Enter(__0,visit);
+            if(__1 is CombatRoom || EntryDecks.TryGetValue(visit,out _))return;
             var decks=new Dictionary<string,RoomEntryDeck>();
             foreach(var player in __0.Players)
             {
@@ -88,6 +90,11 @@ internal static partial class RoomCapture
     internal static void SaveRoomEffect(AbstractModel source,Action<RouteRoomReport> append)
     {
         if(Owner(source)?.RunState is not {} run)return;
+        SaveRoomEffect(run,append,source);
+    }
+
+    internal static void SaveRoomEffect(IRunState run,Action<RouteRoomReport> append,AbstractModel? source=null)
+    {
         if(!ReferenceEquals(RunIdentity.selectedRun,run) || ModRuntime.SelectedRunKey!=RunIdentity.archiveKey ||
             RunIdentity.selectedProfile!=ModRuntime.ProfileId || run.CurrentMapPointHistoryEntry==null)return;
         var route=ReadRoute(run);
@@ -104,6 +111,7 @@ internal static partial class RoomCapture
             room.PotionUses=new(previous.PotionUses);
             room.CardChanges=new(previous.CardChanges);
             room.CardEffects=new(previous.CardEffects);
+            if(previous.CommandEffects!=null)room.CommandEffects=new(previous.CommandEffects);
             room.CardSources=new(previous.CardSources);
         }
         if(source is CardModel provider)
@@ -141,6 +149,7 @@ internal static partial class RoomCapture
                 foreach (var room in native.Rooms)
                 {
                     var savedRoom = new RouteRoomReport { RoomType = room.RoomType.ToString(), ModelId = room.ModelId?.ToString() ?? "",
+                        CommandVisit=CommandCapture.Visit(room),CommandAct=CommandCapture.Act(room),
                         MonsterIds = room.MonsterIds?.Select(id => id.ToString()).ToList() ?? new(),
                         TurnsTaken = room.TurnsTaken,Shop=SavedShop(native,node.Rooms.Count),
                         EventPages=SavedEventPages(native,node.Rooms.Count),Rewards=SavedRewards(native,node.Rooms.Count),
@@ -293,7 +302,23 @@ internal static partial class RoomCapture
     }
 
     [HarmonyPatch(typeof(RunManager), nameof(RunManager.OnEnded))]
-    private static class RouteRunEnded { private static void Postfix() => SyncRoute(); }
+    private static class RouteRunEnded
+    {
+        // Older builds signal completion via OnEnded alone.
+        private static readonly Func<RunManager,bool>? Ended=AccessTools.PropertyGetter(typeof(RunManager),"HasRunEnded")
+            ?.CreateDelegate<Func<RunManager,bool>>();
+        private static void Prefix(RunManager __instance,out bool __state)=>__state=Ended?.Invoke(__instance)==true;
+        private static void Postfix(RunManager __instance,bool __0,bool __state)=>Observe(()=>
+        {
+            SyncRoute();
+            if(!__state && Ended?.Invoke(__instance)!=false && CommandCapture.Outcome(__0) is {} action &&
+                ModRuntime.SelectedRunKey==RunIdentity.archiveKey && RunIdentity.selectedProfile==ModRuntime.ProfileId)
+            {
+                FinishCommandRoom();
+                ModRuntime.RecordCommandOutcome(__0,action);
+            }
+        });
+    }
 
     [HarmonyPatch(typeof(RunManager), nameof(RunManager.ToSave))]
     private static class RouteSaved { private static void Postfix(SerializableRun __result) => SyncRoute(__result); }

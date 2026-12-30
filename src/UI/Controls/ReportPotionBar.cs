@@ -57,6 +57,8 @@ internal sealed class ReportPotionBar
                     rounds.Length==1?ModText.Get("potions.usedInRound",rounds[0]):
                     ModText.Get("potions.usedInTurns",string.Join(", ",rounds));
             if(slot.Acquired && acquiredContext!=null)hint=string.IsNullOrEmpty(hint)?acquiredContext:hint+"\n"+acquiredContext;
+            if(inspectable && slot.Potion?.CommandIssuer!=null)
+                hint=CardEventGroups.Join(hint??"",ModText.Get("origin.console"));
             slots[i].SetRecordedPotion(slot.Potion,i+1,hint,slot.Used,slot.Count,slot.Acquired);
             if(inspectable)ReportInspection.SetPotionInspection(slots[i],slot.Potion);
         }

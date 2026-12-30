@@ -31,6 +31,10 @@ internal sealed partial class RoomPage
 
     internal void DrawRoomCardEffects(VBoxContainer host,RouteNavigation.RouteStop stop,string owner)
     {
+        var changesByCommand=stop.Room.CardChanges.Where(c=>c.PlayerId==CommandSource.Account(owner)).ToList();
+        if(changesByCommand.Count>0)
+            overlay.Section(host,"commandDeck",ModText.Get("origin.console"),body=>
+                overlay.CardDetails.DrawCardChangeRows(body,null,changesByCommand),headerIcon:ReportIcons.Metric("command"),local:true);
         var rewards=stop.Room.Rewards.Values.SelectMany(group=>group).Where(r=>r.SourcePlayer==owner && r.SourceCard!=null)
             .ToLookup(r=>UtilitySource.For(owner,r.SourceCard!.CardId,r.SourceCard));
         var faces=rewards.SelectMany(group=>group).Select(r=>r.SourceCard!).DistinctBy(c=>c.InstanceId).ToDictionary(c=>c.InstanceId);

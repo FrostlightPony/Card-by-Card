@@ -50,7 +50,7 @@ internal sealed partial class DeckContributions(DeckCardRow row)
         var play=e.Change is {Metric:"cardReplayed"} change?change.SourcePlayId:e.PlayId;
         var face=e.Orb?.Cause?.Card ?? e.Change?.SourceCard ?? (e.Delivery is {} gift ?
             (gift.GiverId==owner?TeamSupportHistory.SourceFace(e.Battle,gift):gift.Card):null);
-        string instance=e.SourceInstanceId??(face?.CardId==e.Source.Id?face.InstanceId:"");
+        string instance=e.SourceInstanceId??e.Generated?.SourceInstanceId??(face?.CardId==e.Source.Id?face.InstanceId:"");
         // A card received from another player can share the provider's model ID;
         // the destination instance identifies it independently of the giver's play.
         if(e.Delivery is {} delivery && delivery.GiverId!=owner)play="";

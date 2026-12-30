@@ -16,8 +16,18 @@ public sealed class RouteNodeReport
     public List<RoutePlayerReport> Players { get; set; } = new();
 }
 
+public sealed record CommandVisit(string Issuer,string Command)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExecutionId {get;init;}
+}
+
 public sealed class RouteRoomReport
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandVisit {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CommandVisit? CommandAct {get;set;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string,RoomEntryDeck>? EntryDecks { get; set; }
     public List<CardChangeReport> RelicCardChanges { get; set; } = new();
@@ -29,6 +39,8 @@ public sealed class RouteRoomReport
     public Dictionary<string,DeckCardSnapshot> CardSources {get;set;}=new();
     public List<StatEntry> MapEffects { get; set; } = new();
     public List<StatEntry> CardEffects { get; set; } = new();
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<StatEntry>? CommandEffects { get; set; }
     public ShopSnapshot? Shop { get; set; }
     public Dictionary<string,List<RouteEventPage>> EventPages { get; set; } = new();
     public Dictionary<string,List<RouteRewardReport>> Rewards { get; set; } = new();
@@ -198,6 +210,9 @@ public static class RunRoute
                 if(room.CardSources.Count==0)room.CardSources=before.CardSources;
                 if(room.MapEffects.Count==0)room.MapEffects=before.MapEffects;
                 if(room.CardEffects.Count==0)room.CardEffects=before.CardEffects;
+                room.CommandEffects??=before.CommandEffects;
+                room.CommandVisit??=before.CommandVisit;
+                room.CommandAct??=before.CommandAct;
                 if(room.CardChanges.Count==0)room.CardChanges=before.CardChanges;
                 if(room.RelicEffects.Count==0)room.RelicEffects=before.RelicEffects;
                 if(room.PotionEffects.Count==0)room.PotionEffects=before.PotionEffects;
@@ -282,6 +297,7 @@ public static class RunRoute
                 BattleKind=r.BattleKind,PlayerVitals=r.PlayerVitals,PlayerPotions=r.PlayerPotions,
                 EventPages=r.EventPages,Rewards=r.Rewards,RestActions=r.RestActions,
                 RestOptions=r.RestOptions,TreasureRewards=r.TreasureRewards,EntryDecks=r.EntryDecks,
+                CommandVisit=r.CommandVisit,CommandAct=r.CommandAct,CommandEffects=r.CommandEffects,
                 CardChoices=r.CardChoices,RelicCardChanges=r.RelicCardChanges,RelicEffects=r.RelicEffects,PotionEffects=r.PotionEffects,PotionUses=r.PotionUses,CardChanges=r.CardChanges,CardEffects=r.CardEffects,MapEffects=r.MapEffects,CardSources=r.CardSources
             }).ToList()
         }).ToList();

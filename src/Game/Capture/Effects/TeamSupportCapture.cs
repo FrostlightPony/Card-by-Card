@@ -21,7 +21,7 @@ internal static class TeamSupportCapture
         string? triggerPlayId=null)
     {
         if (state == null || Current == null || amount <= 0 || giverId.Length == 0 || recipientId.Length == 0 ||
-            (giverId == recipientId && kind != TeamSupportEvent.ExtraHpLoss)) return;
+            (CommandSource.Issuer(giverId) == recipientId && kind != TeamSupportEvent.ExtraHpLoss)) return;
         recorder.RecordSupport(Current, new TeamSupportEvent { GiverId=giverId,RecipientId=recipientId,
             Source=source,Kind=kind,Subject=subject,Amount=amount,Round=state.RoundNumber,
             SourcePlayId=sourcePlayId,EnemyId=enemyId,HitNumber=hitNumber,Card=face,Pile=pile,SourceCard=sourceFace,
@@ -42,7 +42,7 @@ internal static class TeamSupportCapture
             if(__instance.Side==MegaCrit.Sts2.Core.Combat.CombatSide.Enemy && Frame?.Reaction!=null)
                 Observe(()=>EnemyReactions.RecordEnemyBenefit(__instance,"enemyHeal",__instance.CurrentHp-__state));
             if(__instance.PetOwner is {} petOwner && ReferenceEquals(__instance.CombatState,state) && state!=null &&
-                (Frame?.Model??Trigger())!=null)
+                ((Frame?.Model??Trigger())!=null || CommandCapture.Provider("heal")!=null || MechanismCapture.Resource(petOwner,"petHeal")!=null))
                 Observe(()=>ResourceCapture.Resource(petOwner,"petHeal",__instance.CurrentHp-__state));
             if(__instance.Player is not {} recipient)return;
             if(state!=null && ReferenceEquals(__instance.CombatState,state) &&
@@ -55,7 +55,10 @@ internal static class TeamSupportCapture
             if(RoomCapture.Resting.Value!=null)Observe(()=>RoomCapture.RecordRestHeal(recipient,__instance.CurrentHp-__state));
             if(state==null && RoomCapture.RoomSource(recipient.RunState,includePotions:true) is {} provider)
                 Observe(()=>RuleContributionCapture.RoomMetric(provider,recipient,"heal",__instance.CurrentHp-__state));
-            if(state!=null && ReferenceEquals(recipient.Creature.CombatState,state) && (Frame?.Model ?? Trigger())!=null)
+            if(state==null && CommandCapture.Provider("heal")!=null)
+                Observe(()=>CommandCapture.Item(recipient,"heal",__instance.CurrentHp-__state));
+            if(state!=null && ReferenceEquals(recipient.Creature.CombatState,state) &&
+                ((Frame?.Model ?? Trigger())!=null || CommandCapture.Provider("heal")!=null || MechanismCapture.Resource(recipient,"heal")!=null))
                 Observe(()=>ResourceCapture.Resource(recipient,"heal",__instance.CurrentHp-__state));
         }
     }
@@ -99,6 +102,14 @@ internal static class TeamSupportCapture
                 Observe(()=>
                 {
                     if(card.Owner is not {} owner)return;
+                    string? mod=null;
+                    if(costs?.ModCreations?.Remove(card,out var created)==true)
+                    {
+                        created.RecipientId=PlayerId(owner);
+                        ledger.RecordGenerated(created);
+                        mod=created.Source;
+                        ModRuntime.Touch();
+                    }
                     CardCapture.CommitGeneratedCost(costs,card);
                     CardCapture.ConfirmGeneratedKeywords(card);
                     // A monster or an unowned effect can insert a real card without a player giver.
@@ -114,7 +125,7 @@ internal static class TeamSupportCapture
                             RecordTeam(part.PlayerId,recipient,part.Source,"cardCreated",part.Amount,subject,part.PlayId,
                                 face:face,pile:pile,triggerPlayId:play);
                     }
-                    else if(giver!=null)RecordTeam(PlayerId(giver),recipient,source==null?"UNKNOWN":Register(giver,source),
+                    else if(giver!=null)RecordTeam(PlayerId(giver),recipient,source==null?mod??"UNKNOWN":Register(giver,source),
                         "cardCreated",1,subject,play,face:face,pile:pile,sourceFace:ExternalSourceFace(source));
                 });
             }

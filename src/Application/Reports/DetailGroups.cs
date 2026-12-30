@@ -26,7 +26,7 @@ internal static class DetailGroups
                 continue;
             }
             var shares=StatusPayoutView.Parts(hit).SelectMany(part=>StatusPayoutView.Origins(battle,hit,part,player)
-                .Where(origin=>focus?.Matches(battle,origin.Source,origin.Play)??(origin.Source==card))
+                .Where(origin=>focus?.Matches(battle,origin.Source,origin.Play,origin.Instance)??(origin.Source==card))
                 .Select(origin=>(origin.Play,Part:part))).Distinct().ToList();
             if(shares.Count>0)
             {
@@ -63,7 +63,7 @@ internal static class DetailGroups
         {
             var ownerPlays=StatusPayoutView.Parts(hit)
                 .SelectMany(p=>StatusPayoutView.Origins(battle,hit,p,player))
-                .Where(p=>focus?.Matches(battle,p.Source,p.Play)??(p.Source==card))
+                .Where(p=>focus?.Matches(battle,p.Source,p.Play,p.Instance)??(p.Source==card))
                 .Select(p=>p.Play).Distinct().Take(2).ToList();
             if(ownerPlays.Count==1)play=ownerPlays[0];
         }

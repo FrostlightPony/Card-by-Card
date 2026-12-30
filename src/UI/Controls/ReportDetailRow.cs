@@ -17,6 +17,7 @@ internal sealed class ReportDetailRow
         Control? afterTitle=null,string? hint=null,bool aligned=false)
     {
         var row=new HBoxContainer {Name="ReportDetailRow"};
+        if(open!=null && parent is HBoxContainer)row.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         row.AddThemeConstantOverride("separation",10);
         Metrics.AddThemeConstantOverride("separation",10);
         if(aligned)

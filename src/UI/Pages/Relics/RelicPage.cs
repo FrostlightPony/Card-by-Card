@@ -82,7 +82,11 @@ internal sealed partial class RelicPage(CombatReportOverlay overlay)
         var orbRecords=range.SelectMany(b=>OrbProjection.Read(b,owner)).Where(e=>e.Source.Id.StartsWith("RELIC.",StringComparison.Ordinal))
             .ToLookup(e=>e.Source.Id);
         var choiceSources=rooms.SelectMany(s=>s.Room.CardChoices).Where(c=>c.PlayerId==owner && c.Source.StartsWith("RELIC.",StringComparison.Ordinal));
-        var ids=relics.Select(g=>g.Key).Concat(roomEntries.Select(g=>g.Key)).Concat(orbRecords.Select(g=>g.Key)).Concat(choiceSources.Select(c=>c.Source)).Distinct()
+        var commands=range.SelectMany(b=>b.Entries.Select(e=>(b.Floor,Entry:e)))
+            .Concat(rooms.SelectMany(s=>(s.Room.CommandEffects??[]).Select(e=>(s.Node.Floor,Entry:e))))
+            .Where(x=>CommandSource.IsAccount(x.Entry.PlayerId) && x.Entry.RecipientId==owner && x.Entry.RelicId!=null)
+            .OrderBy(x=>x.Floor).ToLookup(x=>x.Entry.RelicId!);
+        var ids=relics.Select(g=>g.Key).Concat(roomEntries.Select(g=>g.Key)).Concat(orbRecords.Select(g=>g.Key)).Concat(choiceSources.Select(c=>c.Source)).Concat(commands.Select(g=>g.Key)).Distinct()
             .Where(id=>onlyId==null || id==onlyId).ToList();
         var inventory=range.SelectMany(b=>b.Players.Where(p=>p.Id==owner).SelectMany(p=>p.Relics)
             .Select(r=>(Id:RelicProjection.Id(b,owner,r.ModelId),r.Name))).ToLookup(r=>r.Id,r=>r.Name);
@@ -133,6 +137,13 @@ internal sealed partial class RelicPage(CombatReportOverlay overlay)
             var effects=observed.Where(e=>e.Source==source).ToList();
             var visits=roomEntries[item.Id].ToLookup(e=>e.Entry.Metric);
             var body=DetailBody(detailColumn,"relicSourceDetails",item.Name,RoomPage.ItemTexture("relic",item.Id),overlay.Accolades.RelicBadge(item.Id),item.Id);
+            foreach(var (floor,action) in commands[item.Id])
+            {
+                var round=action.AppliedByRound?.Keys.FirstOrDefault();
+                var line=new ReportDetailRow(body,CardEventGroups.Join(RouteNavigation.FloorText(floor),
+                    round is >0?GameLabels.Turn(round.Value):"",MetricName(action.Metric)),null);
+                overlay.Contribution.CommandLink(line.Metrics,null,CommandSource.Issuer(action.PlayerId),action.CommandAction?.Command);
+            }
             var row=new ContributionPage.ContributionSource(source,null,effects,item.Totals);
             string activeMetric="";
             BattleReport? focused=null;

@@ -19,12 +19,12 @@ internal sealed partial class ContributionPage
     private static string OrbTitle(BattleReport battle,OrbInstanceReport orb)=>
         Display([battle],orb.PlayerId,orb.ModelId)+" "+orb.Id;
 
-    private static string OrbSourceName(BattleReport battle,OrbCause? cause)=>cause==null?ModText.Get("common.unknownSource"):
+    private static string OrbSourceName(BattleReport battle,OrbCause? cause)=>cause==null?ModText.Get("follow.unknown"):
         cause.Card is {} face?UtilityCardName(face,face.CardId,face.UpgradeLevel):Display([battle],cause.PlayerId,cause.Source);
 
     private static string OrbCauseName(BattleReport battle,OrbCause? cause)
     {
-        if(cause==null)return ModText.Get("common.unknownSource");
+        if(cause==null)return ModText.Get("follow.unknown");
         string name=OrbSourceName(battle,cause);
         string play=CardEventGroups.Action(battle,cause.PlayId,cause.Source,cause.PlayerId);
         string trigger=cause.TriggerPlayId.Length>0 && cause.TriggerPlayId!=cause.PlayId?

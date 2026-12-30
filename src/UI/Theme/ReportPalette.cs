@@ -183,6 +183,7 @@ internal static class ReportPalette
     private static readonly Dictionary<string,Color> sourceColors=new(StringComparer.Ordinal);
     public static Color TriggerSource(string source)=>source switch
     {
+        Core.CommandSource.Id=>CardOrigin(true),
         "POWER.HAUNT_POWER" or "CARD.HAUNT" => SourceHaunt,
         "POWER.SERPENT_FORM_POWER" or "CARD.SERPENT_FORM" => SourceSerpent,
         "POWER.SPEEDSTER_POWER" or "CARD.SPEEDSTER" => SourceSpeedster,

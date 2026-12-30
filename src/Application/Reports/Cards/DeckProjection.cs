@@ -94,7 +94,11 @@ public static class DeckProjection
                 if (!rows.TryGetValue(key, out var row))
                 {
                     row=DeckCardRow.FromFace(card);
-                    if(origin=="combatTransform")row.ConsoleCommand=null;
+                    if(origin=="combatTransform")
+                    {
+                        row.ConsoleCommand=null;
+                        row.CommandAction=null;
+                    }
                     row.Origin=origin;
                     row.LeftDeck=departure;
                     row.BattleId=origin=="deck"?"":scope;
@@ -169,7 +173,7 @@ public static class DeckProjection
                 var card=final ?? (initial.RunInstanceId.Length==0 ? lastPlayedFaces.GetValueOrDefault(instance) : null) ?? initial;
                 var creation=group.LastOrDefault(g=>SourceIdentity.Known(g.Source))??latest;
                 string creator=splitGeneratedByCreator?GeneratedCardHistory.CreatorGroup(creation):"";
-                string source=splitGeneratedBySource && creator=="player:"+playerId
+                string source=splitGeneratedBySource && (creator=="player:"+playerId || creator=="mechanism")
                     ?RelicProjection.Id(battle,playerId,creation.Source)??CardSource(battle,playerId,creation.Source):"";
                 var row=Row("generated",card,creator:creator,source:source);
                 decimal created=group.Max(g=>g.Amount);
@@ -254,6 +258,16 @@ public static class DeckProjection
                 row.Plays++;
                 if (play.Id.Length > 0) played[play.Id] = (play.CardId,row);
             }
+            // A verified autoplay or replay identifies the action even when no arrival
+            // was recorded. It proves neither creation nor lifetime in the deck.
+            if(observedInstances.Count>0)
+                foreach(var (change,play) in ExtraPlay.Confirmed(battle))
+                {
+                    if(play.PlayerId!=playerId || play.InstanceId.Length==0 ||
+                        change.Card.InstanceId!=play.InstanceId || !played.TryGetValue(play.Id,out var target) ||
+                        target.Row is not {Origin:"observed",GeneratedCreator:""} || target.Row.CardId!=play.CardId)continue;
+                    (target.Row.PlayProviders??=[]).Add((battle,change));
+                }
             if(player.DeckTurns!=null)
                 foreach(var (instance,history) in player.DeckTurns)
                 {
@@ -304,7 +318,9 @@ public static class DeckProjection
             // provider credit. Never fall back to a same-name card for this lookup.
             foreach(var change in battle.CardChanges)
             {
-                if(change.RecipientId!=playerId || !CardChangeReport.IsBaseValue(change.Metric) ||
+                if(change.RecipientId!=playerId || !(CardChangeReport.IsBaseValue(change.Metric) ||
+                    EffectMetrics.IsKeyword(change.Metric) || change.Metric is "cardReplay" or "cardReplayDecrease" or
+                    "cardCostIncrease" or "cardCostDecrease" or "cardEnchanted" or "cardAfflicted" or "cardRemoved" or "cardUpgraded") ||
                     change.Before==change.After || change.Card.InstanceId.Length==0)continue;
                 var face=change.Card;
                 var target=playedInstances.GetValueOrDefault((face.CardId,face.InstanceId)) ??
@@ -326,20 +342,25 @@ public static class DeckProjection
             var credited=new Dictionary<(string Source,string Metric),decimal>();
             foreach(var g in battle.GeneratedCards.Where(g=>g.PlayerId==playerId))
             {
-                if(UtilityRow(g.Source,g.PlayId) is not {} row) continue;
+                if(UtilityRow(g.Source,g.PlayId,g.SourceInstanceId??"") is not {} row) continue;
                 row.GeneratedCards+=g.Amount;
                 row.GeneratedDetails.Add((battle,g));
                 var key=(g.Source,"generated");
                 credited[key]=credited.GetValueOrDefault(key)+g.Amount;
             }
-            foreach(var e in battle.Exhausts.Where(e=>e.SourcePlayerId==playerId))
+            foreach(var original in battle.Exhausts)
             {
-                string instance=e.Reason=="self" ? (e.DeckInstanceId.Length>0?e.DeckInstanceId:e.InstanceId) : "";
+                if(original.SourcePlayerId==playerId)
+                {
+                    var key=(original.Source,"exhaust");
+                    credited[key]=credited.GetValueOrDefault(key)+1;
+                }
+                var e=original.Resolve(battle);
+                if(e.SourcePlayerId!=playerId)continue;
+                string instance=e.Self ? (e.DeckInstanceId.Length>0?e.DeckInstanceId:e.InstanceId) : "";
                 if(UtilityRow(e.Source,e.PlayId,instance) is not {} row) continue;
                 row.ExhaustedCards++;
                 row.ExhaustDetails.Add((battle,e));
-                var key=(e.Source,"exhaust");
-                credited[key]=credited.GetValueOrDefault(key)+1;
             }
             foreach(var entry in battle.Entries.Where(e=>e.PlayerId==playerId &&
                 e.Metric is "blockGained" or "blockAbsorbed" or "blockBonus" or "blockBonusAbsorbed" or
@@ -349,7 +370,7 @@ public static class DeckProjection
                 decimal consumed=Math.Min(credited.GetValueOrDefault(key),entry.Amount);
                 if(consumed>0) credited[key]-=consumed;
                 decimal amount=entry.Amount-consumed;
-                if(amount<=0 || UtilityRow(entry.Source,entry.PlayId) is not {} row) continue;
+                if(amount<=0 || UtilityRow(entry.Source,entry.PlayId,entry.SourceInstanceId??"") is not {} row) continue;
                 if(entry.Metric is not ("generated" or "exhaust"))row.BlockDetails.Add((battle,entry));
                 switch(entry.Metric)
                 {
@@ -363,9 +384,9 @@ public static class DeckProjection
             // Hits do not need a corresponding aggregate to identify a row.
             var covered=new Dictionary<(string Id,string Metric),decimal>();
             DeckCardRow? Credit(string id,string play,string metric,decimal amount,HitReport? hit,
-                bool ally=false,DeckCardRow? provider=null,DeckCardRow.ExtraTrigger? extra=null)
+                bool ally=false,DeckCardRow? provider=null,DeckCardRow.ExtraTrigger? extra=null,string? instance=null)
             {
-                if(amount<=0 || UtilityRow(id,play) is not {} row)return null;
+                if(amount<=0 || UtilityRow(id,play,instance??"") is not {} row)return null;
                 if(hit!=null)
                 {
                     var key=(id,metric);
@@ -388,7 +409,7 @@ public static class DeckProjection
             {
                 var origin=EffectOrigin.FromHit(hit,share);
                 decimal amount=share?.Amount??hit.Blocked+hit.HpLoss;
-                var provider=origin.PlayerId==playerId?Credit(origin.Source,origin.PlayId,"damage",amount,hit):null;
+                var provider=origin.PlayerId==playerId?Credit(origin.Source,origin.PlayId,"damage",amount,hit,instance:origin.SourceInstanceId):null;
                 if(!exactDefinitions || origin.TriggerPlayerId!=playerId || origin.Trigger.Length==0)return;
                 string source=CardSource(battle,origin.PlayerId,origin.Source);
                 if(!origin.HasSeparateTrigger(source))return;
@@ -415,7 +436,7 @@ public static class DeckProjection
                             Credit(part.Source,part.PlayId,"triggeredDamage",part.Amount,hit,extra:new(fromAllies));
                         }
                 foreach(var bonus in hit.Contributions.Where(c=>c.PlayerId==playerId))
-                    Credit(CardSource(battle,playerId,bonus.Source),bonus.PlayId,"bonus",bonus.Amount,hit,hit.PlayerId!=playerId);
+                    Credit(CardSource(battle,playerId,bonus.Source),bonus.PlayId,"bonus",bonus.Amount,hit,hit.PlayerId!=playerId,instance:bonus.SourceInstanceId);
             }
             // Older reports can have totals without individual settlements.
             // Only the uncovered amount belongs to an unknown play.

@@ -11,7 +11,7 @@ public sealed class DeckCardRow : DeckCardSnapshot
         RecordedEnergyCost=card.RecordedEnergyCost,DisplayLevel=card.DisplayLevel,
         DefinitionId=card.DefinitionId, SourceMod=card.SourceMod, PortraitPath=card.PortraitPath,
         PortraitHash=card.PortraitHash, UpgradeLevel=card.UpgradeLevel, NativeCardJson=card.NativeCardJson,
-        RunInstanceId=card.RunInstanceId, FloorAddedToDeck=card.FloorAddedToDeck, ConsoleCommand=card.ConsoleCommand
+        RunInstanceId=card.RunInstanceId, FloorAddedToDeck=card.FloorAddedToDeck, ConsoleCommand=card.ConsoleCommand,CommandAction=card.CommandAction
     };
     public string BattleId { get; set; } = "";
     public string Origin { get; set; } = "";
@@ -36,6 +36,8 @@ public sealed class DeckCardRow : DeckCardSnapshot
     public bool CountKnown { get; set; } = true;
     internal readonly List<(BattleReport Battle,GeneratedCardReport Event,decimal Count,DeckCardSnapshot Face)> CreationDetails=new();
     internal List<(BattleReport Battle,CardChangeReport Change)>? Modifications;
+    internal List<(BattleReport Battle,CardChangeReport Change)>? PlayProviders;
+    internal bool AllPlaysAttributed=>PlayProviders is {Count:>0} && PlayProviders.Count==Plays;
     public List<(BattleReport Battle,GeneratedCardReport Event)> GeneratedDetails { get; } = new();
     public List<(BattleReport Battle,ExhaustReport Event)> ExhaustDetails { get; } = new();
     public List<(BattleReport Battle,StatEntry Entry)> BlockDetails { get; } = new();

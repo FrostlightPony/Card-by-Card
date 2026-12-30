@@ -124,7 +124,7 @@ public static class RelicProjection
         foreach(var g in battle.GeneratedCards.Where(g=>g.PlayerId==player))Count(g.Source,"generated",g.Amount);
         foreach(var c in ExtraPlay.Changes(battle,extra).Where(c=>c.PlayerId==player))
             Count(c.Source,c.Metric,ExtraPlay.IsMetric(c.Metric)?1:Math.Abs(c.After-c.Before));
-        foreach(var e in battle.Exhausts.Where(e=>e.SourcePlayerId==player || e.SourcePlayerId.Length==0 && e.PlayerId==player))
+        foreach(var e in battle.Exhausts.Select(e=>e.Resolve(battle)).Where(e=>e.SourcePlayerId==player || e.SourcePlayerId.Length==0 && e.PlayerId==player))
             Count(e.Source,"exhaust",1);
         FillGaps();
         // A legacy record may retain only a realized payout. Triggered damage and
