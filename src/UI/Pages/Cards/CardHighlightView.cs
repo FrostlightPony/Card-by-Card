@@ -59,7 +59,7 @@ internal sealed partial class CardDetails
                     {
                         CardHighlight.Linked when item.Detail=="charge"=>(OrbProjection.Damage,"overview.chargeDamage","damage"),
                         CardHighlight.Linked=>(ContributionTrend.IndirectDamage,"overview.highlight."+item.Detail,"damage"),
-                        CardHighlight.Protection=>("damagePrevented","overview.highlight.protection","protection"),
+                        CardHighlight.Protection=>(BlockContribution.Total,"overview.highlight.protection","protection"),
                         "blockAbsorbed"=>(item.Metric,"overview.actualBlock","block"),
                         "bonus"=>(item.Metric,"overview.damageBoost","bonus"),
                         "damage"=>(item.Metric,"metric.damage","damage"),

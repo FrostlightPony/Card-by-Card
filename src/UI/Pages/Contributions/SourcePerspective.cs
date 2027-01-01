@@ -45,7 +45,7 @@ internal sealed partial class ContributionPage
     private List<ContributionSource> ProjectSources(List<BattleReport> battles,string owner,
         List<DeckContributions> cards,List<ContributionSource> rows,bool selectedOnly=false)
     {
-        var book=SourceResults.Read(battles,owner,cards);
+        var book=SourceResults.Read(battles,owner,cards,combineSummons:true);
         bool credit=overlay.preferences.ShowSourceCredit;
         for(int i=0;i<rows.Count;i++)
         {
@@ -57,7 +57,6 @@ internal sealed partial class ContributionPage
         foreach(var (key,result) in book)
         {
             bool incoming=key.Source.Owner!=owner;
-            if(incoming && credit)continue;
             rows.Add(WithResults(new(key.Source,null,[],[]){ReceivedBy=incoming?owner:null},result,credit));
         }
         return rows;
@@ -99,18 +98,18 @@ internal sealed partial class ContributionPage
         var players=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
         var giver=row.Source.Owner;
         string direction=RoomPage.RoomPlayerName(players,giver)+" → "+RoomPage.RoomPlayerName(players,row.ReceivedBy!);
-        var lines=row.Results!.Lines;
+        var lines=row.Results!.Lines.Where(l=>overlay.page==Page.Contributions || InRanking(overlay.page,l.Metric)).ToList();
+        if(lines.Count==0)return;
         var link=new ReportDetailRow(content,direction,overlay.CharacterPortrait(players.Find(p=>p.Id==giver)?.CharacterId??""),
             ()=>OpenProvider(battles,row.Source,lines[0].Battle,lines[0].Play));
         link.Target.Name="ContributionProvider";
         link.Target.SetMeta("player_id",giver);
         link.Target.SetMeta("recipient_id",row.ReceivedBy!);
-        var category=overlay.page is Page.Block or Page.Utility?overlay.page:MetricPage(lines[0].Metric);
+        var category=overlay.page==Page.Contributions?MetricPage(lines[0].Metric):DetailCategory;
         var selection=category==Page.Block?blockDetailSelection:utilityDetailSelection;
         DrawSourceTrend(trends??content,battles,row,overlay.page==Page.Contributions?null:category,selection);
         var shown=lines.Where(l=>(selection.Battle==null || selection.Battle==l.Battle) &&
-            (selection.AllRounds || selection.Round==l.Round) && (overlay.page==Page.Contributions ||
-                MetricPage(l.Metric)==category && (category!=Page.Utility || l.Metric==effectFilter)));
+            (selection.AllRounds || selection.Round==l.Round));
         foreach(var fight in shown.GroupBy(l=>l.Battle))
         {
             if(battles.Count>1)Text(content,BattleLabel(fight.Key),true);
@@ -119,8 +118,9 @@ internal sealed partial class ContributionPage
                 string turn=group.Key.Round is int n?GameLabels.Turn(n):ModText.Get("damage.unknownRound");
                 var line=new ReportDetailRow(content,turn,UtilityArt([fight.Key],row.Source),
                     ()=>OpenProvider(battles,row.Source,fight.Key,group.Key.Play));
-                CardDetails.AddMetricBadges(line.Metrics,group.GroupBy(l=>l.Metric).Select(g=>
-                    (g.Key,UtilityMetricName(g.Key,battles,row.Source),UtilityAmount(g.Key,g.Sum(l=>l.Actual)))),[fight.Key],giver);
+                var amounts=group.GroupBy(l=>l.Metric).ToDictionary(g=>g.Key,g=>g.Sum(l=>l.Actual));
+                CardDetails.AddMetricBadges(line.Metrics,amounts.Select(p=>
+                    (p.Key,UtilityMetricName(p.Key,battles,row.Source),UtilityAmount(p.Key,p.Value))),[fight.Key],giver);
             }
         }
     }
@@ -128,10 +128,11 @@ internal sealed partial class ContributionPage
     private static ContributionSource WithResults(ContributionSource row,SourceResults results,bool credit)
     {
         var totals=results.Totals(row.Totals,credit);
+        decimal extra=results.Lines.Where(l=>l.ExtraHealing).Sum(l=>l.Value(credit));
         var block=new BlockContribution(totals.GetValueOrDefault("blockGained"),totals.GetValueOrDefault("blockAbsorbed"),
-            totals.GetValueOrDefault("summon"),totals.GetValueOrDefault("damagePrevented"),totals.GetValueOrDefault("summonLost"),
+            totals.GetValueOrDefault("summon")-extra,totals.GetValueOrDefault("damagePrevented"),totals.GetValueOrDefault("summonLost"),
             credit?totals.GetValueOrDefault("blockBonus"):0,credit?totals.GetValueOrDefault("blockBonusAbsorbed"):0);
-        return row with {Results=results,Credit=credit,Totals=totals,Block=block};
+        return row with {Results=results,Credit=credit,Totals=totals,Block=block,ExtraHealing=extra};
     }
 
     private static ContributionSource PartSource(ContributionSource root,DeckContributions part)

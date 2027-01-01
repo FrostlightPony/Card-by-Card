@@ -172,7 +172,8 @@ internal static class ResourceCapture
         }
     }
 
-    internal static void Resource(Player recipient, string metric, int amount,AbstractModel? explicitSource=null,string? mechanism=null)
+    internal static void Resource(Player recipient, string metric, int amount,AbstractModel? explicitSource=null,string? mechanism=null,
+        bool? fromSummon=null)
     {
         if (amount <= 0) return;
         var trigger = Trigger();
@@ -187,7 +188,7 @@ internal static class ResourceCapture
         var timing = TurnResourceCapture.OpeningTurn.Value != null ? EffectTiming.TurnStart :
             Frame?.OriginPlayId != null ? EffectTiming.Deferred :
             ExecutingPlay.Value != null ? EffectTiming.OnPlay : EffectTiming.Unspecified;
-        var effect=new CardEffect(metric,timing);
+        var effect=new CardEffect(metric,timing,fromSummon);
         if(source==null && CommandCapture.Provider(metric=="petHeal"?"heal":metric) is {} command)
             RecordBenefit(new(command,CommandSource.Id,"","","",""),effect,amount,recipientId);
         else if(source is PowerModel power && PowerOrigins(power) is {Count:>0} parts)

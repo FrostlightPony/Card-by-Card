@@ -1,7 +1,7 @@
 namespace CombatStatistics.Core;
 
 /// <summary>A function observed in combat. The same metric can be supplied by different models.</summary>
-internal readonly record struct CardEffect(string Metric, EffectTiming Timing = EffectTiming.Unspecified)
+internal readonly record struct CardEffect(string Metric, EffectTiming Timing = EffectTiming.Unspecified, bool? FromSummon=null)
 {
     public static readonly CardEffect SelfDamage = new("selfDamage");
     public static readonly CardEffect SelfDamageUnblocked = new("selfDamageUnblocked");

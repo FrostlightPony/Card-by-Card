@@ -38,7 +38,7 @@ internal sealed partial class ContributionPage
         var icon=UtilityMetricIcon(metric,battles,source.Owner,source.Id);
         if(metric=="damage")return new(metric,ModText.Get("chart.directDamage"),icon);
         if(metric==ContributionTrend.IndirectDamage)return new(metric,ModText.Get("damage.indirect"),icon);
-        string name=UtilityMetricName(metric,battles,source);
+        string name=metric=="summon"?GameLabels.SummonAmount:UtilityMetricName(metric,battles,source);
         if(EffectMetrics.IsAppliedStacks(metric))
             return new(metric,name,icon,MenuLabel:Display(battles,source.Owner,metric[(metric.IndexOf(':')+1)..]));
         if(GeneratedOutcomes.OriginalMetric(metric) is not {} original)return new(metric,name,icon);
@@ -78,7 +78,7 @@ internal sealed partial class ContributionPage
         var metrics=preset?.Select(o=>o.Key).ToList()??SourceMetrics(source,samples,category,delegated,roomEffects?.Select(g=>g.Key));
         if(metrics.Count==0)return;
         string key=source.Source+":"+category+":"+overlay.scope;
-        string filter=category==overlay.page || trends!=null && overlay.page==Page.Contributions
+        string filter=category==DetailCategory || trends!=null && overlay.page==Page.Contributions
             ?RankedMetric(RankingKey(overlay.page)):"";
         if(filter=="damage")filter="";
         if(filter=="blockGained" && !metrics.Contains(filter) && metrics.Contains("blockBonus"))filter="blockBonus";

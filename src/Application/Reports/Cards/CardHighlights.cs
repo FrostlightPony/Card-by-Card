@@ -102,20 +102,17 @@ internal sealed record CardHighlight(DeckContributions Card,string Metric,decima
             .Select(l=>(DeckProjection.CardSource(fight,owner,l.Id),l.Damage)).ToHashSet();
         var dealt=damage.GetValueOrDefault(owner);
         var defense=TeamProtection.For([fight],owner)?.Total??0;
-        var protection=new Dictionary<DeckCardRow,(decimal Blocked,decimal Mitigated)>();
+        var protection=new Dictionary<DeckCardRow,decimal>();
         if(defense>0 && cards.Select(c=>c.Row.SourceIndices.GetValueOrDefault(fight)).FirstOrDefault(r=>r!=null) is {} resolve)
         {
             foreach(var e in fight.TeamSupport)
             {
-                if(!e.IsRecorded || e.GiverId!=owner || e.Kind is not ("prevented" or "equivalentBlock"))continue;
+                if(!e.IsRecorded || e.GiverId!=owner || !BlockContribution.TeamPart(e.Kind))continue;
                 string source=DeckProjection.CardSource(fight,owner,e.Source);
                 var face=TeamSupportHistory.SourceFace(fight,e);
                 if(resolve(source,e.SourcePlayId,face?.InstanceId??"",UtilitySource.For(owner,source,face).Variant) is {} row)
                 {
-                    var prior=protection.GetValueOrDefault(row);
-                    if(e.Kind=="prevented")prior.Blocked+=e.Amount;
-                    else prior.Mitigated+=e.Amount;
-                    protection[row]=prior;
+                    protection[row]=protection.GetValueOrDefault(row)+e.Amount;
                 }
             }
         }
@@ -156,9 +153,8 @@ internal sealed record CardHighlight(DeckContributions Card,string Metric,decima
             if(shared)effects=effects.Where(e=>e.OutcomePlay==null || e.OutcomePlay.PlayerId==owner).ToList();
             var block=BlockContribution.For(src,effects,shared?OrbProjection.Totals(effects):card.Totals);
             if(Valid(block.Absorbed,absorbed))yield return new(card,"blockAbsorbed",block.Absorbed,absorbed);
-            var (blocked,mitigated)=protection.GetValueOrDefault(card.Row);
-            if(Valid(blocked+mitigated,defense))
-                yield return new(card,Protection,blocked+mitigated,defense,blocked>=mitigated?"prevented":"equivalentBlock");
+            var guarded=protection.GetValueOrDefault(card.Row);
+            if(Valid(guarded,defense))yield return new(card,Protection,guarded,defense,BlockContribution.Total);
 
             decimal provided=card.Provided;
             if(provided>0)

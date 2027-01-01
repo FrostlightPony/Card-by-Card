@@ -122,7 +122,7 @@ internal sealed class ActComparisonPage(CombatReportOverlay overlay)
             var (key,hint)=metric switch
             {
                 HudMetric.Assist=>("out/bonusDamage",ModText.Get("compare.bonusDamageHint")),
-                HudMetric.Protection=>("out/protection",ModText.Get("compare.protectionHint",GameLabels.Weak,GameLabels.Strength)),
+                HudMetric.Protection=>("out/protection",ModText.Get("compare.protectionHint")),
                 _=>(metric.ToString(),HudWorkspace.RankingHint(metric))
             };
             var icon=HudWorkspace.RankingIcon(metric);

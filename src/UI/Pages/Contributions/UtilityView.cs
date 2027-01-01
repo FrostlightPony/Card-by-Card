@@ -22,7 +22,7 @@ internal sealed partial class ContributionPage
     {
         if(overlay.selectedPlayer is not {} owner)return;
         var mode=block?Page.Block:Page.Utility;
-        bool VisibleMetric(KeyValuePair<string,decimal> metric)=>metric.Value!=0 && MetricPage(metric.Key)==mode && (block || metric.Key==effectFilter);
+        bool VisibleMetric(KeyValuePair<string,decimal> metric)=>metric.Value!=0 && InRanking(mode,metric.Key);
         var rows=all.Where(row=>
             overlay.DeckLinks.deckSource!=null && ReferenceEquals(row.Card,overlay.DeckLinks.deckSource) || row.Totals.Any(VisibleMetric)).ToList();
         var choices=BlockSortKeys.Where(metric=>metric is not ("summon" or "damagePrevented") ||
@@ -31,6 +31,7 @@ internal sealed partial class ContributionPage
         var (left,right,trends)=SourceColumns();
         ContributionSource? selected=null;
         ReportSelectionRow? selectedCardRow=null;
+        decimal peak=0;
         VBoxContainer? ranking=null;
         var sort=block?ReportSortPicker.Create("BlockSort",blockSort,choices,ChangeSort):null;
         ranking=SourceRanking(left,()=>block?blockSort:effectFilter,sort);
@@ -62,7 +63,8 @@ internal sealed partial class ContributionPage
             selectedCardRow=null;
             if(ranking!=null)
             {
-                overlay.CardDetails.DrawRankedFamilies(ranking,groups,battles,selected,DrawRow);
+                peak=order=="summon"?groups.Max(group=>RankAmount(battles,group,order))??0:0;
+                overlay.CardDetails.DrawRankedFamilies(ranking,groups,battles,selected,DrawRow,peak);
                 if(rows.Count==0)Text(ranking,ModText.Get("utility.noPlaysOrUtilityEffectsRecorded"),true);
             }
             if(selected!=null)DrawContributionDetails(right,battles,entries,selected,trends);
@@ -74,7 +76,7 @@ internal sealed partial class ContributionPage
             bool canSelectLocally=selectedCopy==null && selectedStage==null &&
                 (block || row.Card!=null && row.Source.Id.StartsWith("CARD.",StringComparison.OrdinalIgnoreCase));
             ReportSelectionRow? entry=null;
-            entry=RankingRow(host,battles,row,mode,row==selected,rate,turns,canSelectLocally?SelectCard:null);
+            entry=RankingRow(host,battles,row,mode,row==selected,rate,turns,canSelectLocally?SelectCard:null,peak:peak);
             if(canSelectLocally && row==selected)selectedCardRow=entry;
             return entry.Action;
 

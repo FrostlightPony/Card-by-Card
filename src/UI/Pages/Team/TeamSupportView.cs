@@ -38,6 +38,8 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
     private readonly Dictionary<string,bool> supportEffectSections=new();
     internal static string SupportName(string kind,List<BattleReport>? battles=null) => kind switch
     {
+        BlockContribution.Total => MetricName(kind),
+        TeamProtection.ActualKey => ModText.Get("team.actualProtection"),
         "equivalentBlock" => ModText.Get("metric.damagePrevented"),
         "bonusDamage" => ModText.Get("team.bonusDamage"),
         TeamSupportEvent.ExtraHpLoss => ModText.Get("team.extraHpLoss"),
@@ -48,7 +50,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
         "buff" => ModText.Get("team.buff"),
         "energy" => GameLabels.Energy,
         "stars" => GameLabels.Stars,
-        "summon" => GameLabels.Summon,
+        "summon" => GameLabels.SummonAmount,
         OrbChannels.Kind => GameLabels.OrbsChanneled,
         "cardGiven" => ModText.Get("team.cardGiven"),
         "draw" => ModText.Get("team.draw"),
@@ -80,10 +82,11 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
     private string SupportExplanation(string kind,string member)
     {
         string key="team."+kind+(showReceivedSupport?"ReceivedHint":"Hint");
+        if(kind==TeamProtection.ActualKey)return ModText.Get(key,member);
         if(kind=="equivalentBlock")return ModText.Get(key,member,GameLabels.Weak,GameLabels.Strength);
         if(kind=="bonusDamage")return ModText.Get(key,member,GameLabels.Strength,GameLabels.Vulnerable);
         if(EffectMetrics.IsEnemyBenefit(kind))return ModText.Get(key,member);
-        if(kind is TeamSupportEvent.ExtraHpLoss or "prevented" or "block" or "legacyPrevented" or "cardGiven" or "cardCreated")
+        if(kind is TeamSupportEvent.ExtraHpLoss or BlockContribution.Total or "prevented" or "block" or "legacyPrevented" or "cardGiven" or "cardCreated")
             return ModText.Get(key,member);
         string peers=ModText.Get("team.teammate");
         return showReceivedSupport?peers+" → "+member:member+" → "+peers;
@@ -100,6 +103,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
 
     internal static string SupportIconKey(string kind,bool received)=>kind switch
     {
+        TeamProtection.ActualKey=>"damagePrevented",
         "bonusDamage" or "assist" when received=>"receivedAssist",
         "cardGiven" when received=>"receivedCard",
         _=>kind
@@ -212,6 +216,27 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
         var byKind=own.ToLookup(r=>r.Event.Kind);
         var totals=byKind.ToDictionary(g=>g.Key,g=>g.Sum(r=>r.Event.Amount));
         var metrics=EffectMetrics.TeamKeys(totals.Keys).ToList();
+        var protection=own.Where(r=>BlockContribution.TeamPart(r.Event.Kind)).ToList();
+        var actual=own.Where(r=>TeamProtection.ActualPart(r.Event.Kind)).ToList();
+        const string total=BlockContribution.Total;
+        string fold=$"supportProtection:{id}:{showReceivedSupport}";
+        bool Nested(string metric)=>BlockContribution.TeamPart(metric) || metric==TeamProtection.ActualKey ||
+            metric=="prevented" && totals.ContainsKey("block") || metric=="petHeal" && totals.ContainsKey("summon");
+        if(protection.Count>0)
+        {
+            totals[total]=protection.Sum(r=>r.Event.Amount);
+            metrics.Insert(metrics.FindIndex(Nested),total);
+            if(actual.Count>0 && (byKind.Contains("block") || byKind.Contains("summon")))
+            {
+                totals[TeamProtection.ActualKey]=actual.Sum(r=>r.Event.Amount);
+                metrics.Add(TeamProtection.ActualKey);
+            }
+            if(selectedSupportKind is {} active && Nested(active) && !supportEffectSections.GetValueOrDefault(fold,true))
+            {
+                selectedSupportKind=total;
+                supportFocus=null;
+            }
+        }
         if(selectedSupportKind==null || !metrics.Contains(selectedSupportKind))
         {
             supportFocus=null;
@@ -222,7 +247,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
         var choices=new Dictionary<string,ReportSelectionRow>();
         void DrawMetric(string kind)
         {
-            var selected=byKind[kind].ToList();
+            var selected=kind switch {total=>protection,TeamProtection.ActualKey=>actual,_=>byKind[kind].ToList()};
             var other=kind switch {"block"=>"prevented","prevented"=>"block",_=>null};
             var body=new VBoxContainer {Name="SupportBreakdown"};
             var chart=SupportTrend(battles,players,selected,other!=null?byKind[other].ToList():[],id,kind,
@@ -230,7 +255,7 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
             distribution.AddChild(chart);
             right.AddChild(body);
         }
-        foreach(string metric in metrics)
+        ReportSelectionRow Choice(string metric,bool compact=false)
         {
             string title=SupportName(metric,battles);
             string amount=SupportAmount(metric,totals[metric]);
@@ -249,18 +274,53 @@ internal sealed partial class TeamPage(CombatReportOverlay overlay)
                     if(right!=distribution)HudRankings.ClearHudRows(right);
                     DrawMetric(metric);
                 });
-            },horizontalPadding:12,flat:true);
+            },horizontalPadding:compact?6:12,flat:true);
             choices.Add(metric,entry);
-            left.AddChild(entry.Root);
             var icon=UtilityMetricIcon(SupportIconKey(metric,showReceivedSupport),battles,id);
-            entry.AddMetric(title,icon,amount,"SupportMetric");
+            if(compact)
+            {
+                entry.Root.SizeFlagsHorizontal=Control.SizeFlags.ShrinkEnd;
+                entry.Root.SizeFlagsVertical=Control.SizeFlags.ShrinkCenter;
+                ReportMetricBadge.Add(entry.Content,"SupportMetric",icon,amount,18);
+            }
+            else entry.AddMetric(title,icon,amount,"SupportMetric");
             var pick=entry.Action;
             entry.SetSelected(selectedSupportKind==metric);
             pick.Name="Support_"+MetricNodeKey(metric);
             pick.SetMeta("metric",metric);
             pick.SetMeta(showReceivedSupport?"recipient_id":"giver_id",id);
             pick.SetMeta("amount",(double)totals[metric]);
-            ReportHints.SetDetails(pick,[new(SupportExplanation(metric,Member(id)),icon)],beside:true);
+            if(compact)ReportHints.Set(pick,title,beside:true);
+            else
+            {
+                ReportHints.SetDetails(pick,[new(SupportExplanation(metric,Member(id)),icon)],beside:true);
+                if(entry.MetricValue!=null)
+                {
+                    var lines=new List<ReportHints.Detail>();
+                    if(metric==TeamProtection.ActualKey || metric==total && !supportEffectSections.GetValueOrDefault(fold,true))
+                        foreach(var part in metrics.Where(k=>metric==total?BlockContribution.TeamPart(k):TeamProtection.ActualPart(k)))
+                            lines.Add(new(SupportName(part,battles),UtilityMetricIcon(part,battles,id),SupportAmount(part,totals[part])));
+                    ReportHints.SetDetailArea(pick,entry.MetricValue,lines);
+                }
+            }
+            return entry;
+        }
+        foreach(string metric in metrics.Where(m=>!Nested(m)))
+        {
+            var entry=Choice(metric);
+            if(metric!=total){left.AddChild(entry.Root);continue;}
+            overlay.Section(left,fold,SupportName(total),body=>
+            {
+                foreach(string part in metrics.Where(BlockContribution.TeamPart))
+                {
+                    var row=Choice(part);
+                    body.AddChild(row.Root);
+                    string? related=part switch {"block"=>"prevented","summon"=>"petHeal",_=>null};
+                    if(related!=null && totals.ContainsKey(related))row.Content.AddChild(Choice(related,true).Root);
+                }
+                if(totals.ContainsKey(TeamProtection.ActualKey))body.AddChild(Choice(TeamProtection.ActualKey).Root);
+            },viewState:supportEffectSections,headerRight:entry.Root,headerAction:entry.Action,leadingToggle:true)
+                .Name="SupportProtectionFold";
         }
         var relics=own.GroupBy(r=>RelicProjection.Id(r.Battle,id,r.Event.Source))
             .Where(g=>g.Key!=null).OrderBy(g=>Display(battles,id,g.Key!)).ToList();

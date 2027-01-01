@@ -16,7 +16,7 @@ internal sealed partial class HudWorkspace
     {
         HudMetric.CardDamage=>"cardDamage",HudMetric.CardBlock=>"blockGained",
         HudMetric.Absorbed or HudMetric.CardAbsorbed or HudMetric.Block=>"blockAbsorbed",
-        HudMetric.CardBonus=>"bonus",HudMetric.Assist=>"assist",HudMetric.Protection=>"damagePrevented",
+        HudMetric.CardBonus=>"bonus",HudMetric.Assist=>"assist",HudMetric.Protection=>BlockContribution.Total,
         HudMetric.Contribution=>"personalContribution",HudMetric.Draw or HudMetric.CardDraw=>"draw",
         HudMetric.Energy=>"energy",HudMetric.Heal=>"heal",_=>"damage"
     },[],"");

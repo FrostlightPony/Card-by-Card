@@ -146,10 +146,11 @@ internal sealed partial class ContributionPage
             foreach(var (kind,amount) in basis)
                 if(row.Totals.GetValueOrDefault(kind)==amount)delegated.Add(kind);
         var outcomes=follow.Metrics.Where(m=>m.SourceMetric is {} key && MetricPage(key)!=Page.Utility).ToList();
-        bool Own(string metric,Page group)=>!delegated.Contains(metric) && MetricPage(metric)==group;
+        bool Own(string metric,Page group)=>!(metric=="petHeal" && row.Results!=null) &&
+            !delegated.Contains(metric) && MetricPage(metric)==group;
         Control? HeaderSummary(Page category)
         {
-            var badges=category==Page.Utility && overlay.page==Page.Utility
+            var badges=category==DetailCategory && overlay.page==Page.Utility
                 ?UtilityContributionBadges(battles,row,filter:effectFilter).ToList()
                 :ContributionBadges(battles,row,category);
             if(category==Page.Damage)
@@ -178,7 +179,7 @@ internal sealed partial class ContributionPage
             badges.RemoveAll(b=>delegated.Contains(b.Kind));
             if(category==Page.Block)
             {
-                if(row.Block.SingleGain)
+                if(row.Block.SingleGain && row.ExtraHealing==0 && badges.Any(m=>m.Kind==BlockContribution.Total))
                     badges.RemoveAll(m=>m.Kind is "blockGained" or "summon" or "damagePrevented");
                 for(int i=0;i<badges.Count;i++)
                 {
@@ -263,7 +264,7 @@ internal sealed partial class ContributionPage
             row.Effects.Any(e=>Own(e.Metric,Page.Damage)) || row.Damage?.OutcomeDamage.Keys.Any(k=>!delegated.Contains(k))==true;
         bool Has(Page group)=>group==Page.Damage?damage || row.RelicDamage!=default:
             row.Totals.Any(p=>p.Value!=0 && Own(p.Key,group)) || row.Effects.Any(e=>Own(e.Metric,group));
-        var preferred=overlay.page==Page.Contributions?MetricPage(RankedMetric(combinedSort)):overlay.page;
+        var preferred=overlay.page==Page.Contributions?MetricPage(RankedMetric(combinedSort)):DetailCategory;
         bool first=follow.Metrics.Count>0 && (overlay.page==Page.Utility && delegated.Contains(effectFilter) ||
             !Has(preferred) && delegated.Any(k=>MetricPage(k)==preferred) ||
             overlay.page==Page.Contributions && !damage && !Has(Page.Block));
@@ -352,7 +353,20 @@ internal sealed partial class ContributionPage
         if(damage)
             Category(Page.Damage,damageDetailSelection,(body,metric)=>Results(body,Page.Damage,metric,damageDetailSelection,list=>
                 DrawPlayDetails(list,damageDetailSelection,details=>DrawDamageDetails(details,battles,entries,row,byApplication))));
-        var utility=row.Effects.Except(created).ToList();
+        var utility=row.Effects.Except(created).Where(e=>row.Credit || !SourceResults.IsOutgoing(e)).ToList();
+        if(row.Results!=null)
+        {
+            // Preserve the play and trigger on the original detail. Only the
+            // independent HP change is added to the action's Summon badge.
+            var heals=utility.Where(e=>e.Metric=="petHeal").ToLookup(e=>(e.Battle,e.PlayId));
+            utility.RemoveAll(e=>e.Metric=="petHeal");
+            foreach(var extra in row.Results.Lines.Where(l=>l.ExtraHealing && l.Value(row.Credit)>0))
+            {
+                var heal=heals[(extra.Battle,extra.Play)].FirstOrDefault(e=>e.RecipientId==extra.Recipient);
+                if(heal==null)continue;
+                utility.Add(heal with {Metric="summon",Amount=extra.Value(row.Credit),RecordedRound=extra.Round,AppliedByRound=null});
+            }
+        }
         if(utility.Count>0 || created.Count>0 || row.Results?.Lines.Count>0)
         {
             var (rate,turns)=ContributionRate(battles,row);

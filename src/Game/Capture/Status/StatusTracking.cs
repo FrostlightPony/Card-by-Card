@@ -427,7 +427,7 @@ internal static partial class StatusTracking
             {
                 string metric = part.EffectSource == "POWER.WEAK_POWER" ? "weakPrevented" : "damagePrevented";
                 RecordEffect(part.PlayerId, part.Source, part.Trigger, metric, part.Amount,
-                    part.TriggerPlayerId, part.PlayId, part.TriggerPlayId);
+                    part.TriggerPlayerId, part.PlayId, part.TriggerPlayId,recipient:PlayerId(receiver));
             }
             TeamSupportCapture.RecordTeam(part.PlayerId, PlayerId(receiver), part.Source, "equivalentBlock", part.Amount, part.EffectSource,
                 part.PlayId,EnemyId(dealer));

@@ -39,8 +39,10 @@ internal sealed partial class HudRankings
     }
 
     internal static string ProtectionDetails(TeamProtection defense)=>
-        HudWorkspace.MetricTitle(HudMetric.GivenAbsorption)+"  "+N(defense.Blocked)+"\n"+
-        HudWorkspace.MetricTitle(HudMetric.Mitigation)+"  "+N(defense.Mitigated);
+        HudWorkspace.MetricTitle(HudMetric.GivenBlock)+"  "+N(defense.Granted)+"\n"+
+        HudWorkspace.MetricTitle(HudMetric.Mitigation)+"  "+N(defense.Mitigated)+"\n"+
+        GameLabels.SummonAmount+"  "+N(defense.Summoned)+"\n"+
+        ModText.Get("team.actualProtection")+"  "+N(defense.Actual);
 
     private void DrawPlayerRanks(HudWindow id,MetricPane pane,BattleReport battle,bool force,int scope)
     {

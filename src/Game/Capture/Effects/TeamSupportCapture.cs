@@ -32,6 +32,20 @@ internal static class TeamSupportCapture
     private static DeckCardSnapshot? ExternalSourceFace(AbstractModel? source) =>
         source is CardModel card && card.GetType().Assembly!=typeof(CardModel).Assembly ? DeckCapture.SnapshotCard(card) : null;
 
+    // Summon heals Osty through GainMaxHp or directly on revival. Its async
+    // scope ends before a subsequent Heal from the very same play.
+    private static readonly AsyncLocal<Player?> Summoning=new();
+    [HarmonyPatch(typeof(OstyCmd),nameof(OstyCmd.Summon))]
+    private static class SummonScope
+    {
+        private static void Prefix(Player __1,out Player? __state)
+        {
+            __state=Summoning.Value;
+            Summoning.Value=__1;
+        }
+        private static void Finalizer(Player? __state)=>Summoning.Value=__state;
+    }
+
     [HarmonyPatch(typeof(Creature),nameof(Creature.HealInternal))]
     private static class HealedTeammate
     {
@@ -43,7 +57,8 @@ internal static class TeamSupportCapture
                 Observe(()=>EnemyReactions.RecordEnemyBenefit(__instance,"enemyHeal",__instance.CurrentHp-__state));
             if(__instance.PetOwner is {} petOwner && ReferenceEquals(__instance.CombatState,state) && state!=null &&
                 ((Frame?.Model??Trigger())!=null || CommandCapture.Provider("heal")!=null || MechanismCapture.Resource(petOwner,"petHeal")!=null))
-                Observe(()=>ResourceCapture.Resource(petOwner,"petHeal",__instance.CurrentHp-__state));
+                Observe(()=>ResourceCapture.Resource(petOwner,"petHeal",__instance.CurrentHp-__state,
+                    fromSummon:ReferenceEquals(petOwner,Summoning.Value) && ReferenceEquals(petOwner.Osty,__instance)));
             if(__instance.Player is not {} recipient)return;
             if(state!=null && ReferenceEquals(__instance.CombatState,state) &&
                 MegaCrit.Sts2.Core.Combat.CombatManager.Instance is {IsInProgress:true,IsEnding:false})

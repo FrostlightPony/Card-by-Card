@@ -214,6 +214,9 @@ public sealed record CommandPowerChange(CommandVisit Action,string Power,string 
 
 public sealed class StatEntry
 {
+    // Older reports recorded both HP changes without their relationship.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FromSummon {get;set;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public CommandVisit? CommandAction {get;set;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]

@@ -48,6 +48,13 @@ internal static class EffectMetrics
         TeamSupportEvent.ExtraHpLoss,"enemyBlock","enemyHeal","legacyPrevented",..RuleMetrics];
 
     internal static string ResultMetric(string metric)=>metric=="weakPrevented"?"damagePrevented":metric;
+    // These are the recorded actions themselves. Giving a player a buff, a slot or
+    // a forged weapon is distinct from the results that it produces later.
+    internal static bool IsGrant(string metric)=>IsBuff(metric) || OrbChannels.IsMetric(metric) || metric is
+        "orbSlotsGained" or "forge" or "petAdded" or "extraTurn" or "cardRetained" or "potionGained" or
+        "relicGained" or "goldGained" or "maxHpGained" or "potionSlotsGained";
+    internal static bool HasBeneficiary(string metric)=>IsGain(metric) || IsGrant(metric) || metric is
+        "blockGained" or "blockAbsorbed" or "damagePrevented" or "draw" or "energy" or "stars" or "heal" or "summon" or "petHeal";
     internal static bool IsGain(string metric)=>metric.Length>ResourceGain.Length && metric.StartsWith(ResourceGain,StringComparison.Ordinal);
     internal static bool IsDirectResult(string metric)=>IsGain(metric) || DirectResults.Contains(metric);
     internal static IEnumerable<string> DirectKeys(IEnumerable<string> keys)=>WithGains(DirectResults,keys);

@@ -13,10 +13,10 @@ public sealed partial class BattleLedger
 
     private readonly record struct EntryKey(string Player, string Source, string Trigger, string Metric,
         string TriggerPlayer, string Play, string TriggerPlay, EffectTiming Timing, string? Recipient, string? Instance,
-        string? ExecutionId)
+        string? ExecutionId,bool? FromSummon)
     {
         internal static EntryKey From(StatEntry row) => new(row.PlayerId, row.Source, row.Trigger, row.Metric,
-            row.TriggerPlayerId, row.PlayId, row.TriggerPlayId, row.Timing, row.RecipientId, row.SourceInstanceId,row.CommandAction?.ExecutionId);
+            row.TriggerPlayerId, row.PlayId, row.TriggerPlayId, row.Timing, row.RecipientId, row.SourceInstanceId,row.CommandAction?.ExecutionId,row.FromSummon);
     }
 
     internal void RemoveEmptyEntry(StatEntry row)
@@ -99,7 +99,7 @@ public sealed partial class BattleLedger
     {
         ArgumentException.ThrowIfNullOrEmpty(effect.Metric);
         Add(origin.PlayerId, origin.Source, origin.Trigger, effect.Metric, amount, origin.TriggerPlayerId,
-            origin.PlayId, origin.TriggerPlayId, effect.Timing, recipient, origin.SourceInstanceId);
+            origin.PlayId, origin.TriggerPlayId, effect.Timing, recipient, origin.SourceInstanceId,fromSummon:effect.FromSummon);
     }
 
     public void RecordGenerated(string playerId, string source, string trigger, string generatedCardId, decimal count = 1)
@@ -115,17 +115,17 @@ public sealed partial class BattleLedger
 
     private void Add(string playerId, string source, string trigger, string metric, decimal amount, string triggerPlayerId = "",string playId="", string triggerPlayId="",
         EffectTiming timing = EffectTiming.Unspecified, string? recipient = null,string? sourceInstanceId=null,
-        CommandVisit? command=null)
+        CommandVisit? command=null,bool? fromSummon=null)
     {
         if (amount == 0) return;
         if(metric=="damage" && RoundFor(playerId) is {} round)round.Damage+=amount;
         if (trigger.Length > 0 && triggerPlayerId.Length == 0) triggerPlayerId = playerId;
         command??=Execution(playerId);
         var key = new EntryKey(playerId, source, trigger, metric, triggerPlayerId, playId, triggerPlayId,
-            timing, recipient, sourceInstanceId,command?.ExecutionId);
+            timing, recipient, sourceInstanceId,command?.ExecutionId,fromSummon);
         if (!entriesByKey.TryGetValue(key, out var row))
         {
-            row = new StatEntry { PlayerId = playerId, Metric = metric, Source = source,CommandAction=command,
+            row = new StatEntry { PlayerId = playerId, Metric = metric, Source = source,CommandAction=command,FromSummon=fromSummon,
                 Trigger = trigger, TriggerPlayerId = triggerPlayerId, PlayId=playId, TriggerPlayId=triggerPlayId, Timing=timing, RecipientId=recipient, SourceInstanceId=sourceInstanceId };
             Report.Entries.Add(row);
             entriesByKey.Add(key, row);

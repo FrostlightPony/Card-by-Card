@@ -16,7 +16,7 @@ internal sealed record UtilityEffect(BattleReport Battle, UtilitySource Source, 
     decimal Amount, string Trigger, string TriggerOwner, string PlayId, string TriggerPlayId,
     GeneratedCardReport? Generated=null, ExhaustReport? Exhausted=null,TeamSupportEvent? Delivery=null,CardChangeReport? Change=null,OrbEvidence? Orb=null, EffectTiming Timing=EffectTiming.Unspecified,string? SourceInstanceId=null,int? RecordedRound=null,IReadOnlyDictionary<int,decimal>? AppliedByRound=null,HitReport? OutcomeHit=null,Contribution? OutcomeShare=null,
     string? RecipientId=null,CardPlayReport? OutcomePlay=null,int OutcomeActivationId=0,DarkChargePart? ChargePart=null,
-    BlockTrigger? OutcomeBlock=null);
+    BlockTrigger? OutcomeBlock=null,bool? FromSummon=null);
 
 internal static class UtilityProjection
 {

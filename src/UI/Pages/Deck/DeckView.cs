@@ -508,7 +508,7 @@ public sealed partial class DeckView : IDisposable
         cell.Count.Text=shared?ModText.Get("deck.shared",row.Count):row.CountKnown?"×"+shown:"×?";
         cell.Count.Visible=shared || !row.CountKnown || shown!=1;
         cell.Hint.Clear();
-        SetOrigin(cell);
+        AddOriginDetails(cell.Hint,cell.Copy??cell.Row,cell.Generated?.Face);
         if(cell.Copy!=null || cell.Group==null && row.Plays>0)
             cell.Hint.Add(new(MetricTitle("plays"),MetricPresentation.UtilityMetricIcon("plays",metricBattles,metricPlayer,row.CardId),
                 (cell.Copy?.Plays??row.Plays).ToString()));

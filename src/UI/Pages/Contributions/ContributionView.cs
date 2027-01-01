@@ -97,6 +97,13 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     internal readonly Dictionary<string,bool> contributionTypeFolds=new();
 
     internal void SortByAbsorbedBlock()=>blockSort="blockAbsorbed";
+    internal void OpenMetricRanking(string owner,string metric)
+    {
+        var page=MetricPage(metric);
+        OpenContributionRanking(owner,page);
+        if(page==Page.Block)blockSort=metric;
+        else if(page==Page.Utility)effectFilter=metric;
+    }
     internal void ResetDamageSort()=>damageSortMode="";
 
     internal static bool IsContributionPage(Page value)=>ContributionPages.Contains(value);
@@ -143,17 +150,41 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
 
     internal string effectFilter="";
 
+    // A single-metric ranking can also open a component of the Block breakdown.
+    private Page DetailCategory=>overlay.page==Page.Utility?MetricPage(effectFilter):overlay.page;
+    private bool InRanking(Page mode,string metric)
+    {
+        if(mode==Page.Utility)return metric==effectFilter;
+        // Generated, replayed and transformed results are detail links. The
+        // settlement already belongs to the played card or its credited source.
+        if(mode==Page.Block && GeneratedOutcomes.OriginalMetric(metric) is {} original && SourceResults.FollowsPlay(original))
+            return false;
+        return MetricPage(metric)==mode;
+    }
+
+    private static bool InMore(string metric)
+    {
+        if(metric=="summon")return true;
+        if(metric is "draw" or "energy" || MetricPage(metric)!=Page.Utility)return false;
+        var original=GeneratedOutcomes.OriginalMetric(metric);
+        return (original??metric) is not ("petAdded" or "petHeal") && (original==null || !SourceResults.FollowsPlay(original));
+    }
+
     internal List<ContributionSource> DrawContributionTabs(List<BattleReport> battles,List<StatEntry> entries,List<ContributionSource> rows)
     {
         var tabs=RoomPage.RoomMenu(overlay.Route.SubmenuHost(1800),"ContributionTabs");
         if(overlay.Acts.comparisonCards==null || overlay.page!=Page.CardComparison)rows=FilterSources(tabs,rows);
         var perspective=ViewSwitch();
         tabs.AddChild(perspective);
-        var other=rows.SelectMany(row=>row.Totals.Where(m=>m.Value!=0 &&
-            !(GeneratedOutcomes.OriginalMetric(m.Key) is {} linked && SourceResults.Supports(linked)) && (GeneratedOutcomes.OriginalMetric(m.Key)??m.Key) is not "petAdded" && m.Key is not ("draw" or "energy") && MetricPage(m.Key)==Page.Utility)
-            .Select(m=>(Key:m.Key,row.Source))).DistinctBy(m=>m.Key)
+        if(overlay.page==Page.Utility && effectFilter=="petHeal")effectFilter="summon";
+        // Keep the selected metric when switching perspectives, even when
+        // every grant was made by a teammate and the credit list is empty.
+        var other=rows.SelectMany(row=>row.Totals.Where(m=>m.Value!=0).Select(m=>m.Key)
+            .Concat(row.Results?.Lines.Where(l=>l.Metric==effectFilter).Select(l=>l.Metric)??[])
+            .Where(InMore).Select(key=>(Key:key,row.Source))).DistinctBy(m=>m.Key)
             .Select(m=>SourceMetricChoice(m.Key,battles,m.Source,null))
             .OrderBy(m=>m.MenuLabel??m.Name,StringComparer.CurrentCulture).ToList();
+        if(overlay.preferences.ShowSourceCredit)rows=rows.Where(r=>r.ReceivedBy==null).ToList();
         if(overlay.page==Page.Utility && effectFilter is not ("draw" or "energy") && !other.Any(m=>m.Key==effectFilter))
             overlay.page=Page.Contributions;
 
@@ -321,7 +352,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         "stars" or "energyLost" or "energySaved" or "starsSaved" or "retainedEnergy" or "extraX" or
         "energySurcharge" or "starsSurcharge" or "substituteStars" or "substitutedEnergy" or "cardCostIncrease" or
         "cardCostDecrease" or "starCostIncrease" or "starCostDecrease"=>("costs","energyUnit"),
-        "legacyPrevented" or "heal" or "petHeal" or "petAdded" or "selfDamage" or "selfDamageUnblocked" or "selfHpLoss" or "maxHpGained" or
+        "legacyPrevented" or "heal" or "summon" or "petHeal" or "petAdded" or "selfDamage" or "selfDamageUnblocked" or "selfHpLoss" or "maxHpGained" or
         "hpLossPreventedHits" or "hpLossLimitTurn" or "petIntercepted" or "petInterceptHits" or
         "maxHpLost" or "hpSetUp" or "hpSetDown" or "hpLossBonus" or "deathPrevented" or "restHealBonus"=>("health","heal"),
         "generated" or "receivedGenerated" or "exhaust" or "selfExhaust" or "receivedExhaust" or "retrieve" or "returnToDraw" or
@@ -417,7 +448,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         if(block.HasTotal)values.Add((BlockContribution.Total,block.Equivalent));
         if(block.Gained>0)values.Add(("blockGained",block.Gained));
         if(block.Absorbed>0)values.Add(("blockAbsorbed",block.Absorbed));
-        if(block.Summoned>0)values.Add(("summon",block.Summoned));
+        if(block.Summoned+row.ExtraHealing>0)values.Add(("summon",block.Summoned+row.ExtraHealing));
         if(block.Prevented>0)values.Add(("damagePrevented",block.Prevented));
         if(block.Sacrificed>0)values.Add(("summonLost",block.Sacrificed));
         if(values.Count==0)
@@ -436,6 +467,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
         internal string? ReceivedBy {get;init;}
         internal CommandReport? Commands {get;init;}
         internal bool Credit {get;init;}
+        internal decimal ExtraHealing {get;init;}
         internal BlockContribution Block {get;init;}=BlockContribution.For(Source,Effects,Totals);
         internal List<CardPerformance.PlayedSource>? SharedSources {get;init;}
         internal CardBreakdown? Damage {get; init;}
@@ -555,6 +587,7 @@ internal sealed partial class ContributionPage(CombatReportOverlay overlay)
     {
         "damage"=>row.Dealt,
         "bonus"=>row.Provided,
+        "summon"=>row.Block.Summoned+row.ExtraHealing,
         "plays"=>row.Card?.Row.Plays??0,
         _=>row.Block.Amount(metric)??row.Totals.GetValueOrDefault(metric)
     };

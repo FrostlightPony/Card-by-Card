@@ -16,7 +16,8 @@ internal sealed partial class OverviewPage
     private readonly ReportPlayerSelector plotPlayers=new();
 
     private void DrawPlayerTrend(VBoxContainer host,VBoxContainer details,List<BattleReport> battles,
-        List<PlayerReport> players,string owner,List<StatEntry> entries,HudMetric mode)
+        List<PlayerReport> players,string owner,List<StatEntry> entries,HudMetric mode,PlayerMetricResults? projection,
+        Action<HudMetric>? selectMetric)
     {
         bool solo=players.Count==1;
         bool block=mode==HudMetric.Absorbed;
@@ -34,7 +35,7 @@ internal sealed partial class OverviewPage
         if(axes.Count==0)axes.Add(new("rooms",ModText.Get("chart.rooms"),ReportIcons.Metric("rooms")));
         string group=solo?"solo":"party";
         string metricKey=solo?(block?"blockAbsorbed":ContributionTrend.TotalDamage):mode.ToString();
-        var metric=new ReportChart.Choice(metricKey,OverviewTitle(mode),HudWorkspace.RankingIcon(mode));
+        var metric=new ReportChart.Choice(metricKey,solo && block?ModText.Get("compare.effective"):OverviewTitle(mode),OverviewIcon(mode));
         var state=overlay.Contribution.TrendState(group+":"+mode);
         var doom=mode==HudMetric.Damage?new DoomChart(state,()=>overlay.refreshRequested=true):null;
         DoomTimeline? timeline=null;
@@ -54,7 +55,8 @@ internal sealed partial class OverviewPage
         ChartData Query(string _,string axis)
         {
             slices.Clear();
-            if(axis=="players")return new(Parts(entries).Select(p=>new ChartPoint(p.Key,p.Label,p.Amount)).ToList());
+            if(axis=="players")return new(projection==null?Parts(entries).Select(p=>new ChartPoint(p.Key,p.Label,p.Amount)).ToList():
+                players.Where(p=>plotPlayers.Includes(p.Id)).Select(p=>new ChartPoint(p.Id,PlayerName(p.Id),projection.Amount(p.Id))).ToList());
             bool rooms=axis=="rooms";
             if(doom!=null)
             {
@@ -65,8 +67,17 @@ internal sealed partial class OverviewPage
             var points=new List<(int Order,ChartPoint Point)>();
             void Add(BattleReport fight,int number,List<StatEntry> rows)
             {
-                var parts=solo?null:Parts(rows);
-                decimal amount=parts?.Sum(p=>p.Amount)??Sum(rows.Where(e=>e.PlayerId==owner),block?"blockAbsorbed":"damage");
+                var parts=solo || projection!=null?null:Parts(rows);
+                decimal? amount=parts?.Sum(p=>p.Amount)??Sum(rows.Where(e=>e.PlayerId==owner),block?"blockAbsorbed":"damage");
+                if(projection!=null)
+                {
+                    var selected=players.Where(p=>plotPlayers.Includes(p.Id) && fight.Players.Exists(x=>x.Id==p.Id)).ToList();
+                    parts=[];
+                    foreach(var p in selected)
+                        if(projection.Amount(p.Id,fight,rooms?null:number) is {} value)
+                            parts.Add(new(p.Id,PlayerName(p.Id),value));
+                    amount=parts.Count==selected.Count?parts.Sum(p=>p.Amount):null;
+                }
                 var comparison=doom?.Value(fight,rooms?null:number);
                 string key=rooms?fight.Id:number.ToString();
                 string label=rooms?GameLabels.Floor(number):GameLabels.Turn(number);
@@ -82,7 +93,9 @@ internal sealed partial class OverviewPage
             else
             {
                 var fight=battles.First(b=>b.Id==axis);
-                var rounds=OverviewRounds.Read(fight,mode,doom?.ByApplication);
+                var rounds=projection==null?OverviewRounds.Read(fight,mode,doom?.ByApplication):
+                    new SortedDictionary<int,List<StatEntry>>((fight.Rounds??[]).Where(t=>!t.Partial)
+                        .ToDictionary(t=>t.Number,_=>new List<StatEntry>()));
                 if(rounds.Count==0)note=ModText.Get("overview.includesBattlesRecordedFromMidCombat");
                 else if(doom?.Stacks==true)note=ContributionPage.UnknownStackNote(EffectMetrics.DoomStacks,timeline![fight].Layers);
                 foreach(var (number,rows) in rounds)Add(fight,number,rows);
@@ -121,6 +134,41 @@ internal sealed partial class OverviewPage
                 string label=slices[index].Label;
                 ReportChart.AddSelection(details,"ClearOverviewPoint",chart.Cumulative?ModText.Get("team.through",label):label,()=>Show());
             }
+            if(projection!=null)
+            {
+                var values=projection.Rows.GetValueOrDefault(owner)??[];
+                var selected=values.Where(r=>range.Contains(r.Battle));
+                int? turn=key!=null && state.Dimension!="rooms" && int.TryParse(key,out int n)?n:null;
+                if(turn!=null)selected=selected.Where(r=>r.Round==turn || chart.Cumulative && r.Round<turn);
+                var parts=selected.ToList();
+                bool known=range.Where(b=>b.Players.Exists(p=>p.Id==owner)).All(b=>projection.Amount(owner,b,turn)!=null);
+                var member=new ReportDetailRow(details,PlayerName(owner),overlay.CharacterPortrait(players.Find(p=>p.Id==owner)?.CharacterId??""),
+                    ()=>OpenPlayerMetric(owner,projection));
+                if(mode==HudMetric.EquivalentBlock && known && selectMetric!=null && key==null)
+                {
+                    var absorbed=Sum(rows.Where(e=>e.PlayerId==owner),"blockAbsorbed");
+                    ReportMetricBadge.Add(member.Metrics,"OverviewEffective",OverviewIcon(HudMetric.Absorbed),N(absorbed),18,
+                        ModText.Get("overview.rankAbsorbed"),()=>selectMetric(HudMetric.Absorbed));
+                }
+                ReportMetricBadge.Add(member.Metrics,"OverviewSelectedValue",metric.Icon,
+                    known?N(parts.Sum(r=>r.Amount)):ModText.Get("follow.unknown"),22,metric.Name);
+                if(!known)return;
+                ReportColumns.Heading(details,ModText.Get(projection.Team?"team.recipient":"team.source"));
+                foreach(var group in parts.GroupBy(p=>projection.Team?new UtilitySource(p.Source.Owner,""):p.Source)
+                    .OrderByDescending(g=>g.Sum(p=>p.Amount)))
+                {
+                    var source=group.Key;
+                    if(projection.Team)
+                    {
+                        overlay.Team.DrawSupportMember(details,players,range,source.Owner,owner,projection.Key,group.Sum(p=>p.Amount));
+                        continue;
+                    }
+                    var name=Display(range,source.Owner,source.Id);
+                    var line=new ReportDetailRow(details,name,UtilityArt(range,source));
+                    ReportMetricBadge.Add(line.Metrics,"OverviewSourceAmount",metric.Icon,N(group.Sum(p=>p.Amount)),18,metric.Name);
+                }
+                return;
+            }
             var score=overlay.reports.PlayerScores(rows).GetValueOrDefault(owner);
             decimal amount=block?rows.Where(e=>e.PlayerId==owner && e.Metric=="blockAbsorbed").Sum(e=>e.Amount):
                 mode==HudMetric.Contribution?score.Contribution:score.Dealt;
@@ -134,6 +182,13 @@ internal sealed partial class OverviewPage
                 return;
             }
             var player=new ReportDetailRow(details,PlayerName(owner),overlay.CharacterPortrait(players.Find(p=>p.Id==owner)?.CharacterId??""));
+            if(block && selectMetric!=null && key==null)
+            {
+                var total=PlayerMetricResults.Read(range,HudMetric.EquivalentBlock)!.Amount(owner);
+                ReportMetricBadge.Add(player.Metrics,"OverviewEquivalent",OverviewIcon(HudMetric.EquivalentBlock),
+                    total==null?ModText.Get("follow.unknown"):N(total.Value),18,
+                    ModText.Get("overview.rankEquivalent"),()=>selectMetric(HudMetric.EquivalentBlock));
+            }
             ReportMetricBadge.Add(player.Metrics,"OverviewSelectedValue",metric.Icon,N(amount),22,metric.Name);
             if(mode==HudMetric.Contribution)
             {

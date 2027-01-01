@@ -42,7 +42,7 @@ internal sealed partial class SettingsPage
             new("assist","receivedAssist",Page.Overview,"assist"),
             new("receivedAssist","contribution",Page.Overview,"assist"),
             new("bonus","shapley",Page.Damage,"assist"),
-            new("protection","blockAbsorbed",Page.Acts)]),
+            new("protection","totalBlock",Page.TeamSupport,ShowRule:true)]),
         new("cards",[
             new("plays","cardReplayed",Page.Contributions,ShowRule:true),
             new("generated","cardCopied",Page.Utility,"generated",true),
@@ -99,7 +99,7 @@ internal sealed partial class SettingsPage
     internal static Texture2D? TermIcon(string key)=>UtilityMetricIcon(key switch
     {
         "cardCopied"=>"generated", "enemyLoss"=>"loss", "directDamage"=>"damage", "doomStacks"=>EffectMetrics.DoomStacks,
-        "poison"=>"POWER.POISON_POWER", "absorbed"=>"blockAbsorbed", "protection"=>"blockAbsorbed",
+        "poison"=>"POWER.POISON_POWER", "absorbed"=>"blockAbsorbed", "protection"=>BlockContribution.Total,
         "contribution"=>"personalContribution", "upgrade"=>"upgradeGain", "channel"=>"orbChanneled",
         "stacks"=>"powerStacksAdded", "turns" or "perTurn" or "timing"=>"rounds", "share" or "linear"=>"damageShare",
         "shapley"=>"bonus", "once"=>"hitCount",
@@ -121,6 +121,7 @@ internal sealed partial class SettingsPage
         Term? Selected()
         {
             string key=metric();
+            if(key=="petHeal")key="summon";
             if(key==EffectMetrics.DoomStacks)key="doomStacks";
             else if(EffectMetrics.IsAppliedStacks(key))key="stacks";
             return Topics.SelectMany(t=>t.Terms).FirstOrDefault(t=>t.Key==key);
@@ -209,6 +210,10 @@ internal sealed partial class SettingsPage
         string path=overlay.Navigation.PageName(location);
         if(location is Page.Damage or Page.Utility or Page.Block)
             path=overlay.Navigation.PageName(Page.Contributions)+" → "+path;
+        if(key=="summon")
+            path=overlay.Navigation.PageName(Page.Contributions)+" → "+ModText.Get("contributions.more")+" → "+TermName(key);
+        if(key=="protection")path+=" → "+TermName("totalBlock");
+        if(key=="assist")path+=" → "+ModText.Get("overview.playerRanking")+" → "+TermName("contribution")+" → "+ModText.Get("overview.forAllies");
         var row=new HFlowContainer {Name="GuideLocations"};
         row.AddThemeConstantOverride("h_separation",16);
         body.AddChild(row);

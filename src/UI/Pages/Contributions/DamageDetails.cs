@@ -93,6 +93,17 @@ internal sealed partial class ContributionPage
     private void DrawRankBar(VBoxContainer host,List<BattleReport> battles,ContributionSource source,
         string key,decimal total,decimal peak,bool rate,int? turns,bool selected,int? denominator)
     {
+        if(key=="summon")
+        {
+            if(rate && turns is not >0)return;
+            SegmentedBar.Segment Part(string metric,string name,Color color,decimal amount)=>
+                new(color,amount,Icon:UtilityMetricIcon(metric,battles,source.Source.Owner),Hint:name,
+                    BadgeValue:FormatContributionAmount(metric,amount,rate,turns));
+            host.AddChild(SegmentedBar.Create(peak*(rate?turns!.Value:1),[
+                Part("summon",GameLabels.Summon,ReportPalette.MetricInk("#8865BD"),source.Block.Summoned),
+                Part("petHeal",ModText.Get("source.extraHealing"),ReportPalette.MetricInk("#228D77"),source.ExtraHealing)]));
+            return;
+        }
         if(RankedMetric(key)=="damage" && source.Results is {} results)
         {
             // Compare raw shares against the same denominator as the displayed rank.

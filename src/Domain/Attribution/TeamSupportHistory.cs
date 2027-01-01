@@ -42,7 +42,7 @@ internal static class TeamSupportHistory
     {
         _ when EffectMetrics.IsEnemyBenefit(kind)=>5,
         TeamSupportEvent.ExtraHpLoss=>3,
-        "equivalentBlock" or "prevented"=>2,
+        "equivalentBlock" or "prevented" or "totalBlock" or "actualProtection"=>2,
         _=>1
     };
 

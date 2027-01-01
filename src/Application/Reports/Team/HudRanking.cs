@@ -8,7 +8,7 @@ namespace CombatStatistics.Application.Reports;
 public enum HudMetric
 {
     None, Damage, Contribution, Absorbed, Block, Assist, GivenBlock, GivenAbsorption, Mitigation,
-    Draw, Energy, Heal, CardDamage, CardBlock, CardAbsorbed, CardDraw, CardBonus, Protection
+    Draw, Energy, Heal, CardDamage, CardBlock, CardAbsorbed, CardDraw, CardBonus, Protection, EquivalentBlock
 }
 
 internal static class HudRanking

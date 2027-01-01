@@ -16,15 +16,39 @@ internal sealed class SourceResults
     internal sealed record DamageSegment(string Id,decimal Amount,List<DamageShare> Shares);
     internal readonly record struct Result(BattleReport Battle,int? Round,string Metric,string Kind,
         decimal Actual,decimal Credit,string Play,(string Id,string Owner)? Beneficiary=null,
-        IReadOnlyList<DamageShare>? Providers=null,string? Recipient=null,HitReport? Hit=null)
+        IReadOnlyList<DamageShare>? Providers=null,string? Recipient=null,HitReport? Hit=null,bool ExtraHealing=false)
     {
         internal decimal Value(bool credit)=>credit?Credit:Actual;
     }
     internal readonly List<Result> Lines=[];
-    internal static bool Supports(string metric)=>metric is "damage" or "blockGained" or "blockAbsorbed"
-        or "draw" or "energy" or "heal" or "stars" or "summon" or "summonLost" or "petHeal" or "damagePrevented"
-        || EffectMetrics.IsGain(metric);
+    internal static bool Supports(string metric)=>metric is "damage" or "summonLost" || EffectMetrics.HasBeneficiary(metric);
+    internal static bool FollowsPlay(string metric)=>Supports(metric) && !EffectMetrics.IsGrant(metric);
+    private static string? Recipient(UtilityEffect e)=>EffectMetrics.HasBeneficiary(e.Metric) &&
+        e.RecipientId is {Length:>0} id && e.Battle.Players.Exists(p=>p.Id==id)?id:null;
+
+    // A provider's raw play log includes grants to every player. The actual
+    // breakdown must show the same recipients as the ranking and chart.
+    internal static bool IsOutgoing(UtilityEffect e)=>Recipient(e) is {} id && id!=CommandSource.Issuer(e.Source.Owner);
     internal decimal Amount(string metric,bool credit)=>Lines.Where(l=>l.Metric==metric).Sum(l=>l.Value(credit));
+
+    // Resolve overlap before transferring credit. A play can summon for multiple
+    // players and heal just one of them. Old entries lack the command scope.
+    private static IEnumerable<UtilityEffect> SummonResults(List<UtilityEffect> effects)
+    {
+        var remaining=effects.Where(e=>e.Metric=="summon").GroupBy(Key)
+            .ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Amount));
+        foreach(var e in effects)
+        {
+            if(e.Metric!="petHeal"){yield return e;continue;}
+            if(e.FromSummon==false){yield return e;continue;}
+            var key=Key(e);
+            decimal overlap=Math.Min(e.Amount,remaining.GetValueOrDefault(key));
+            remaining[key]=remaining.GetValueOrDefault(key)-overlap;
+            if(e.Amount>overlap)yield return e with {Amount=e.Amount-overlap};
+        }
+        static (UtilitySource,string,string?,string?,int?) Key(UtilityEffect e)=>
+            (e.Source,e.PlayId,e.SourceInstanceId,e.RecipientId??e.Source.Owner,e.RecordedRound);
+    }
 
     internal IEnumerable<Result> DamageAt(BattleReport? battle,int? round)=>Lines.Where(line=>line.Metric=="damage" &&
         (battle==null || line.Battle==battle) && (round==null || line.Round==round));
@@ -95,7 +119,15 @@ internal sealed class SourceResults
 
     internal Dictionary<string,decimal> Totals(IReadOnlyDictionary<string,decimal> raw,bool credit)
     {
-        var totals=raw.Where(p=>!Supports(p.Key)).ToDictionary();
+        var totals=raw.Where(p=>!FollowsPlay(p.Key)).ToDictionary();
+        // Orb history and item details can survive without an aggregate entry.
+        // Only replace the part of a direct grant already present on the giver.
+        foreach(var line in Lines)
+            if(line.Credit>0 && EffectMetrics.IsGrant(line.Metric) && totals.TryGetValue(line.Metric,out var amount))
+            {
+                if(amount<=line.Credit)totals.Remove(line.Metric);
+                else totals[line.Metric]=amount-line.Credit;
+            }
         foreach(var line in Lines)
             if(line.Value(credit)!=0)totals[line.Metric]=totals.GetValueOrDefault(line.Metric)+line.Value(credit);
         return totals;
@@ -103,7 +135,24 @@ internal sealed class SourceResults
 
     internal void Project(List<Sample> samples,bool credit)
     {
-        samples.RemoveAll(s=>Supports(s.Metric) || s.Metric is TotalDamage or IndirectDamage or BlockContribution.Total);
+        var grants=Lines.Where(l=>l.Credit>0 && EffectMetrics.IsGrant(l.Metric))
+            .GroupBy(l=>(l.Battle,l.Metric)).ToDictionary(g=>g.Key,g=>g.Sum(l=>l.Credit));
+        int kept=0;
+        for(int i=0;i<samples.Count;i++)
+        {
+            var sample=samples[i];
+            if(sample.Metric is TotalDamage or IndirectDamage or BlockContribution.Total || FollowsPlay(sample.Metric))continue;
+            var key=(sample.Battle,sample.Metric);
+            if(grants.TryGetValue(key,out var covered) && covered>0)
+            {
+                grants[key]=covered-sample.Amount;
+                decimal remainder=EffectMetrics.Uncovered(sample.Amount,covered);
+                if(remainder<=0)continue;
+                sample=sample with {Amount=remainder};
+            }
+            samples[kept++]=sample;
+        }
+        samples.RemoveRange(kept,samples.Count-kept);
         foreach(var l in Lines)
         {
             decimal value=l.Value(credit);
@@ -116,14 +165,15 @@ internal sealed class SourceResults
             string metric=l.Metric=="damage" && l.Kind!="own"?IndirectDamage:l.Metric;
             samples.Add(new(l.Battle,l.Round,metric,value));
             if(l.Metric=="damage")samples.Add(new(l.Battle,l.Round,TotalDamage,value));
-            if(l.Metric=="blockGained")samples.Add(new(l.Battle,l.Round,BlockContribution.Total,value));
+            if(l.Metric=="blockGained" || l.Metric=="summon" && !l.ExtraHealing)
+                samples.Add(new(l.Battle,l.Round,BlockContribution.Total,value));
         }
-        foreach(var s in samples.Where(s=>s.Metric is "summon" or "summonLost" or "damagePrevented").ToArray())
+        foreach(var s in samples.Where(s=>s.Metric is "summonLost" or "damagePrevented").ToArray())
             samples.Add(s with {Metric=BlockContribution.Total,Amount=s.Metric=="summonLost"?-s.Amount:s.Amount});
     }
 
     internal static Dictionary<Key,SourceResults> Read(IReadOnlyList<BattleReport> battles,string player,
-        IEnumerable<DeckContributions> cards)
+        IEnumerable<DeckContributions> cards,bool combineSummons=false)
     {
         var book=new Dictionary<Key,SourceResults>();
         var indices=new Dictionary<BattleReport,DeckCardRow.SourceLookup>();
@@ -159,10 +209,14 @@ internal sealed class SourceResults
                 if(issuer!=player)credit=0;
                 if(actual==0 && credit==0)return;
                 string id=Canonical(source);
-                var row=source.Owner==player?lookup?.Invoke(id,source.Play,source.Instance,null)??unknown.GetValueOrDefault((battle,id)):null;
+                var row=source.Owner==player?lookup?.Invoke(id,source.Play,source.Instance,null):null;
+                // Unresolved direct actions stay with the same unassigned source
+                // used by DeckContributions, never on a second fallback card.
+                if(row==null && source.Owner==player && FollowsPlay(metric))row=unknown.GetValueOrDefault((battle,id));
                 var key=new Key(UtilitySource.For(issuer,id,row),row);
                 if(!book.TryGetValue(key,out var results))book[key]=results=new();
-                results.Lines.Add(new(battle,round,metric,kind,actual,credit,source.Play,beneficiary,providers,recipient,hit));
+                bool extra=combineSummons && metric=="petHeal";
+                results.Lines.Add(new(battle,round,extra?"summon":metric,kind,actual,credit,source.Play,beneficiary,providers,recipient,hit,extra));
             }
 
             void Settle(PlayAttribution.Source source,int? round,string metric,decimal amount,decimal bonus,
@@ -233,13 +287,14 @@ internal sealed class SourceResults
                 e.Metric is "blockBonus" or "blockBonusAbsorbed")).SelectMany(e=>
                 Split(new(battle,new(e.PlayerId,e.Source),e.Source,EffectMetrics.ResultMetric(e.Metric),e.Amount,e.Trigger,e.TriggerPlayerId,
                     e.PlayId,e.TriggerPlayId,Timing:e.Timing,SourceInstanceId:e.SourceInstanceId,
-                    AppliedByRound:e.AppliedByRound,RecipientId:e.RecipientId))).ToList();
+                    AppliedByRound:e.AppliedByRound,RecipientId:e.RecipientId,FromSummon:e.FromSummon))).ToList();
             RestoreRecipients(battle,resources);
             upgrades.MatchBlock(resources);
             var modifiers=resources.Where(e=>e.Metric is "blockBonus" or "blockBonusAbsorbed" && BlockTrigger.For(e)!=null)
                 .ToLookup(e=>(BlockTrigger.For(e)!,e.RecordedRound,e.Metric=="blockBonus"?"blockGained":"blockAbsorbed"));
             var consumed=new Dictionary<UtilityEffect,decimal>(ReferenceEqualityComparer.Instance);
-            foreach(var e in resources.Where(e=>Supports(e.Metric)))
+            var settlements=combineSummons && resources.Exists(e=>e.Metric=="petHeal")?SummonResults(resources):resources;
+            foreach(var e in settlements.Where(e=>Supports(e.Metric)))
             {
                 decimal bonus=0;
                 if(BlockTrigger.For(e) is {} trigger && trigger.Grants(e))
@@ -252,10 +307,11 @@ internal sealed class SourceResults
                         Add(new(part.Source.Owner,part.Original,part.PlayId),e.RecordedRound,e.Metric,"bonus",0,applied,recipient:e.RecipientId);
                         bonus+=applied;
                     }
-                var recipient=e.Metric is "blockGained" or "blockAbsorbed" or "draw" or "energy" or "heal" or "stars" or "summon" ||
-                    EffectMetrics.IsGain(e.Metric)?e.RecipientId:null;
-                Settle(new(e.Source.Owner,e.Original,e.PlayId,e.SourceInstanceId??""),e.RecordedRound,e.Metric,e.Amount,bonus,
-                    recipient:recipient is {Length:>0} && battle.Players.Exists(p=>p.Id==recipient)?recipient:null);
+                var recipient=Recipient(e);
+                var source=new PlayAttribution.Source(e.Source.Owner,e.Original,e.PlayId,e.SourceInstanceId??"");
+                if(EffectMetrics.IsGrant(e.Metric))
+                    Add(source,e.RecordedRound,e.Metric,"own",e.Amount,e.Amount,recipient:recipient);
+                else Settle(source,e.RecordedRound,e.Metric,e.Amount,bonus,recipient:recipient);
             }
             if(battle.Rounds==null)continue;
             var drawn=resources.Where(e=>e.Metric=="draw" && (e.RecipientId??e.Source.Owner)==player).ToList();
@@ -278,11 +334,12 @@ internal sealed class SourceResults
     // share can describe a modifier, so require an exact, unambiguous match.
     private static void RestoreRecipients(BattleReport battle,List<UtilityEffect> effects)
     {
-        if(battle.TeamSupport.Count==0 || !effects.Exists(e=>e.RecipientId==null && e.Metric is "blockGained" or "blockAbsorbed"))return;
-        var support=battle.TeamSupport.Where(s=>s.IsRecorded && s.Kind is "block" or "prevented")
+        if(battle.TeamSupport.Count==0 || !effects.Exists(e=>e.RecipientId==null && EffectMetrics.HasBeneficiary(e.Metric)))return;
+        var support=battle.TeamSupport.Where(s=>s.IsRecorded && s.ContributionMetric is {} metric &&
+            EffectMetrics.HasBeneficiary(metric) && (s.Kind!="prevented" || battle.TeamSupportCaptureVersion!=1))
             .ToLookup(s=>(s.GiverId,s.Source,s.SourcePlayId,s.Round,s.ContributionMetric));
         var groups=effects.Select((e,i)=>(e,i)).Where(x=>x.e.RecordedRound!=null &&
-            x.e.Metric is "blockGained" or "blockAbsorbed" or "blockBonus" or "blockBonusAbsorbed")
+            (EffectMetrics.HasBeneficiary(x.e.Metric) || x.e.Metric is "blockBonus" or "blockBonusAbsorbed"))
             .GroupBy(x=>(x.e.Source.Owner,x.e.Original,x.e.PlayId,x.e.RecordedRound!.Value,
                 Metric:(string?)(x.e.Metric switch {"blockBonus"=>"blockGained","blockBonusAbsorbed"=>"blockAbsorbed",_=>x.e.Metric})));
         foreach(var group in groups)

@@ -25,6 +25,9 @@ internal readonly record struct BlockContribution(decimal Gained,decimal Absorbe
     decimal Prevented,decimal Sacrificed,decimal Bonus=0,decimal BonusAbsorbed=0)
 {
     internal const string Total="totalBlock";
+    // Team events contain deliveries to other players only. "equivalentBlock"
+    // is the legacy event name for mitigation, not the sum of all three grants.
+    internal static bool TeamPart(string kind)=>kind is "block" or "equivalentBlock" or "summon";
     internal static bool CountsTowardTotal(string metric)=>metric is "blockGained" or OrbProjection.Gained or
         "blockBonus" or "summon" or "weakPrevented" or "damagePrevented" or "summonLost";
     internal decimal Equivalent=>Gained+Summoned+Prevented-Sacrificed;

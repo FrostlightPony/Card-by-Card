@@ -9,8 +9,8 @@ public sealed class TeamSupportEvent
         "bonusDamage"=>"bonus","equivalentBlock"=>"damagePrevented","block"=>"blockGained",
         "prevented"=>"blockAbsorbed","cardCreated"=>"generated","buff" when Subject.Length>0=>"buff:"+Subject,
         OrbChannels.Kind when Subject.Length>0=>OrbChannels.Metric(Subject),
-        "draw" or "energy" or "stars" or "summon" or "heal" or "cardGiven" or "legacyPrevented"=>Kind,
-        _ when EffectMetrics.IsGain(Kind)=>Kind,
+        "cardGiven" or "legacyPrevented"=>Kind,
+        _ when EffectMetrics.HasBeneficiary(Kind)=>Kind,
         _=>null
     };
 

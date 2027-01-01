@@ -51,43 +51,42 @@ public sealed partial class DeckView
         grant.Source.StartsWith("EVENT.",System.StringComparison.Ordinal)?GameLabels.Name(grant.Source):
             Display([],grant.Owner,grant.Source);
 
-    private void SetOrigin(Cell cell)
+    internal void AddOriginDetails(List<ReportHints.Detail> lines,DeckCardRow row,DeckCardSnapshot? generated=null)
     {
-        var row=cell.Copy??cell.Row;
-        var face=cell.Generated?.Face??row;
+        var face=generated??row;
         var copies=DeckOrigins.Copies(row);
         if(row.Origin=="deck" && Origins!=null)
         {
             var groups=copies.GroupBy(Origins.For).ToList();
             foreach(var group in groups)
             {
-                cell.Hint.AddRange(AcquisitionLines(group.Key));
-                if(groups.Count>1)cell.Hint[^1]=cell.Hint[^1] with {Value="×"+group.Count()};
+                lines.AddRange(AcquisitionLines(group.Key));
+                if(groups.Count>1)lines[^1]=lines[^1] with {Value="×"+group.Count()};
             }
             if(groups.Count==0)
             {
-                if(Origins.For(row) is {Kind:"initial"} initial)cell.Hint.AddRange(AcquisitionLines(initial));
-                else cell.Hint.Add(new(ModText.Get("common.unknownSource")));
+                if(Origins.For(row) is {Kind:"initial"} initial)lines.AddRange(AcquisitionLines(initial));
+                else lines.Add(new(ModText.Get("common.unknownSource")));
             }
             if(face.ConsoleCommand is {} command)
-                cell.Hint.Add(new(ModText.Get("origin.cardCommand")+"  "+command,ReportIcons.Metric("command")));
+                lines.Add(new(ModText.Get("origin.cardCommand")+"  "+command,ReportIcons.Metric("command")));
         }
-        else if(GeneratedCardOrigins.For(row,cell.Generated?.Face) is {Sources.Count:>0} created)
+        else if(GeneratedCardOrigins.For(row,generated) is {Sources.Count:>0} created)
         {
             var source=created.Sources[0];
             var art=created.FromConsole?ReportIcons.Metric("command"):created.Sources.Count==1 && !source.MissingCreator?
                 UtilityArt(source.Fights.Select(f=>f.Battle).ToList(),new(source.Owner,source.Id)):null;
-            cell.Hint.Add(new(created.Hint(),art));
+            lines.Add(new(created.Hint(),art));
         }
         if(face.SourceMod is {Length:>0} || face.ExternalModel)
-            cell.Hint.Add(new(ModText.Get("origin.content",face.SourceMod is {Length:>0} modName?modName:ModText.Get("chart.missing")),
+            lines.Add(new(ModText.Get("origin.content",face.SourceMod is {Length:>0} modName?modName:ModText.Get("chart.missing")),
                 ReportIcons.Metric("effects")));
         var (id,amount)=PermanentDeckIdentity.Enchantment(face);
         if(id.Length==0)return;
         var icon=RoomPage.ItemTexture("",id)??ReportIcons.Metric("cardEnchanted");
         var grants=copies.Select(c=>Origins?.Enchantment(c,id,amount)).Distinct().DefaultIfEmpty();
         foreach(var grant in grants)
-            cell.Hint.Add(grant is {} item
+            lines.Add(grant is {} item
                 ?new(CardEventGroups.Join(GameLabels.Name(id),GrantName(item)),icon,GameLabels.Floor(item.Floor))
                 :new(GameLabels.Name(id),icon,ModText.Get("chart.missing")));
     }

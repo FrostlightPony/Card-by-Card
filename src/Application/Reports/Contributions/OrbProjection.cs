@@ -141,7 +141,8 @@ internal static class OrbProjection
             face??=play.Length>0?index.Face(giver,play,resolved):null;
             return new(battle,UtilitySource.For(giver,resolved,face),direct,metric,amount,
                 cause?.Trigger??"",cause?.TriggerPlayerId??"",play,cause?.TriggerPlayId??"",Orb:proof,
-                AppliedByRound:metric==Absorbed?proof.Settlement?.Activation.AbsorbedByRound:null);
+                AppliedByRound:metric==Absorbed?proof.Settlement?.Activation.AbsorbedByRound:null,
+                RecipientId:proof.Settlement==null?owner:null);
         }
         // The resource ledger splits channels and slot changes by the contributing power stacks.
         // Resolve those same shares here so the rich event can replace its legacy amount exactly.

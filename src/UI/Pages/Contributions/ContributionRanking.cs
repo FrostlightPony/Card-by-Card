@@ -48,20 +48,57 @@ internal sealed partial class ContributionPage
         return line;
     }
 
-    private Control CardSubtitle(int? plays,bool byPlays,List<BattleReport> battles,DeckCardRow? face,string owner)
+    private Control CardSubtitle(List<ContributionSource> members,bool byPlays,List<BattleReport> battles,Button pick)
     {
-        var count=PlaySubtitle(plays,byPlays);
-        if(face==null)return count;
-        string origin=CaptionOrigin(face,owner);
-        return ProviderSubtitle(RankingOrigin(battles,face,owner,origin,out var teammate),teammate,origin,count);
+        var count=PlaySubtitle(CardPlays(members).Count,byPlays);
+        var owner=members[0].Source.Owner;
+        var faces=members.Select(m=>m.Card!.Row).Where(c=>!c.FamilyOnly).ToList();
+        if(faces.Count==0)return count;
+        // Upgrade and enchantment variants can have the same origin. The
+        // acquisition of each permanent copy belongs in the Deck tooltip.
+        var groups=faces.GroupBy(c=>(Origin:CaptionOrigin(c,owner),c.GeneratedCreator,c.GenerationSource)).ToList();
+        var lines=new List<ReportHints.Detail>();
+        string origin=groups[0].Key.Origin;
+        PlayerReport? teammate=null;
+        string text;
+        if(groups.Count==1)
+        {
+            text=RankingOrigin(battles,faces[0],owner,origin,out teammate);
+            if(owner==overlay.selectedPlayer && overlay.deck is {} deck)
+                foreach(var face in faces)
+                {
+                    if(faces.Count>1 && origin=="deck")
+                        lines.Add(new(UtilityCardName(face,face.CardId,face.UpgradeLevel),RecordedCardArt(face,face.CardId)));
+                    deck.AddOriginDetails(lines,face);
+                }
+        }
+        else
+        {
+            origin="created";
+            bool unknown=false;
+            foreach(var group in groups)
+            {
+                var face=group.First();
+                string name=RankingOrigin(battles,face,owner,group.Key.Origin,out var giver);
+                var icon=giver!=null?overlay.CharacterPortrait(giver.CharacterId):group.Key.Origin=="deck"?
+                    ReportIcons.Metric("deck"):face.GenerationSource.Length>0?UtilityArt(battles,new(owner,face.GenerationSource)):null;
+                string amount=group.All(c=>c.CountKnown)?"×"+group.Sum(c=>c.Count):"";
+                lines.Add(new(name,icon,amount));
+                unknown|=group.Key.Origin is "other" or "generated";
+            }
+            text=unknown?ModText.Get("origin.mixed"):ModText.Get("origin.sourceCount",groups.Count);
+        }
+        return ProviderSubtitle(text,teammate,origin,count,pick,lines);
     }
 
-    private Control ProviderSubtitle(string text,PlayerReport? teammate,string origin,Control? count=null)
+    private Control ProviderSubtitle(string text,PlayerReport? teammate,string origin,Control? count=null,
+        Button? pick=null,List<ReportHints.Detail>? lines=null)
     {
         const int size=16, gap=4;
         var caption=ReportSelectionRow.Subtitle(text,size);
         caption.Name="ContributionCardOrigin";
         caption.AddThemeColorOverride("font_color",OriginColor(origin));
+        if(pick!=null && lines!=null)ReportHints.SetDetailArea(pick,caption,lines);
         var line=new HBoxContainer {MouseFilter=Control.MouseFilterEnum.Ignore};
         line.AddThemeConstantOverride("separation",12);
         if(count!=null)line.AddChild(count);
@@ -115,7 +152,7 @@ internal sealed partial class ContributionPage
             }
             if(mode==Page.Block && row.Block.HasTotal)pick.SetMeta("metric_totalBlock",(double)row.Block.Equivalent);
             if(mode is Page.Block or Page.Utility)
-                foreach(var (metric,amount) in row.Totals.Where(m=>m.Value!=0 && MetricPage(m.Key)==mode))
+                foreach(var (metric,amount) in row.Totals.Where(m=>m.Value!=0 && (MetricPage(m.Key)==mode || InRanking(mode,m.Key))))
                     pick.SetMeta("metric_"+MetricNodeKey(metric),(double)amount);
         }
         host.AddChild(entry.Root);
@@ -135,23 +172,30 @@ internal sealed partial class ContributionPage
         Control? belowTitle=stacked?summary:null;
         var origins=source.Owner==overlay.selectedPlayer?overlay.deck?.Origins:null;
         var enchanted=EnchantmentSources.For(battles,source,origins);
+        var lines=new List<ReportHints.Detail>();
+        if(enchanted is {Faces.Count:>0})
+        {
+            foreach(var group in enchanted.Faces.GroupBy(c=>origins?.Enchantment(c,source.Id,PermanentDeckIdentity.Enchantment(c).Amount)))
+            {
+                if(group.Key is {} grant)
+                {
+                    var provider=grant.Source.StartsWith("EVENT.",StringComparison.Ordinal)
+                        ?UiTexture("images/ui/run_history/event.png"):UtilityArt(battles,new(grant.Owner,grant.Source));
+                    lines.Add(new(ModText.Get("origin.enchantedBy",DeckView.GrantName(grant)),provider,GameLabels.Floor(grant.Floor)));
+                }
+                if(enchanted.Faces.Count>1)
+                    foreach(var card in group)
+                        lines.Add(new(UtilityCardName(card,card.CardId,card.UpgradeLevel),RecordedCardArt(card,card.CardId)));
+            }
+        }
         if(face!=null)
         {
-            bool singleOrigin=family==null || family.All(r=>!r.Card!.Row.FamilyOnly && Branch(r)==Branch(row));
-            var count=CardSubtitle(CardPlays(members).Count,key=="plays",battles,
-                singleOrigin && !ambiguous && partTitle==null?face:null,source.Owner);
+            var count=CardSubtitle(members,key=="plays",battles,pick);
             // In narrow columns the subtitle and right-aligned effects share the second line.
             if(stacked)summary.AddChild(count);
             else belowTitle=count;
         }
-        else if(row.ReceivedBy!=null)
-        {
-            var players=battles.SelectMany(b=>b.Players).DistinctBy(p=>p.Id).ToList();
-            var provider=ProviderSubtitle(RoomPage.RoomPlayerName(players,source.Owner),players.Find(p=>p.Id==source.Owner),"team");
-            if(stacked)summary.AddChild(provider);
-            else belowTitle=provider;
-        }
-        else if(enchanted is {Faces.Count:>0})
+        else if(row.ReceivedBy==null && enchanted is {Faces.Count:>0})
         {
             var first=enchanted.Faces[0];
             string label=enchanted.Faces.Count==1?UtilityCardName(first,first.CardId,first.UpgradeLevel):
@@ -159,7 +203,12 @@ internal sealed partial class ContributionPage
             Control count=enchanted.Plays is {} plays?PlaySubtitle(plays,false):ReportSelectionRow.Subtitle(
                 enchanted.Turns is {} turnsActive?ModText.Get(turnsActive==1?"navigation.totalTurns.one":"navigation.totalTurns.other",turnsActive):
                 ModText.Get(enchanted.Fights==1?"common.battleCount.one":"common.battleCount.other",enchanted.Fights),16);
-            var provider=ProviderSubtitle(label,null,"created",count);
+            var provider=ProviderSubtitle(CardEventGroups.Join(ModText.Get("inspection.ENCHANTMENT"),label),null,"created",count,pick,[..lines]);
+            if(stacked)summary.AddChild(provider);
+            else belowTitle=provider;
+        }
+        else if(ObjectSubtitle(battles,row,pick,relic) is {} provider)
+        {
             if(stacked)summary.AddChild(provider);
             else belowTitle=provider;
         }
@@ -202,7 +251,7 @@ internal sealed partial class ContributionPage
             secondary.Add((EffectMetrics.DoomStacks,MetricName(EffectMetrics.DoomStacks),
                 FormatContributionAmount(EffectMetrics.DoomStacks,row.DoomStacks,rate,turns)));
         // A single positive component would repeat the same figure beside the total.
-        if(family==null && row.Block.SingleGain)
+        if(family==null && row.Block.SingleGain && row.ExtraHealing==0)
         {
             if(metricKey==BlockContribution.Total)
                 secondary.RemoveAll(m=>m.Kind is "blockGained" or "summon" or "damagePrevented");
@@ -232,22 +281,6 @@ internal sealed partial class ContributionPage
         if(rate && family==null)hint+="\n"+RateHint(turns,relic:relic);
         if(overlap>0)hint+="\n"+ModText.Get("orbs.sharedHit");
         if(family==null)hint=SourceHint(battles,row,hint);
-        var lines=new List<ReportHints.Detail>();
-        if(enchanted is {Faces.Count:>0})
-        {
-            foreach(var group in enchanted.Faces.GroupBy(c=>origins?.Enchantment(c,source.Id,PermanentDeckIdentity.Enchantment(c).Amount)))
-            {
-                if(group.Key is {} grant)
-                {
-                    var provider=grant.Source.StartsWith("EVENT.",StringComparison.Ordinal)
-                        ?UiTexture("images/ui/run_history/event.png"):UtilityArt(battles,new(grant.Owner,grant.Source));
-                    lines.Add(new(ModText.Get("origin.enchantedBy",DeckView.GrantName(grant)),provider,GameLabels.Floor(grant.Floor)));
-                }
-                if(enchanted.Faces.Count>1)
-                    foreach(var card in group)
-                        lines.Add(new(UtilityCardName(card,card.CardId,card.UpgradeLevel),RecordedCardArt(card,card.CardId)));
-            }
-        }
         if(hint.Trim().Length>0)lines.Add(new(hint.Trim(),art));
         ReportHints.SetDetails(pick,lines,beside:true);
         if(row.SharedSources is not {Count:>0})
@@ -292,9 +325,21 @@ internal sealed partial class ContributionPage
                 basis+="\n"+parts;
             if(overlap>0 && emphasized)
                 basis=(basis==null?"":basis+"\n")+ModText.Get("orbs.sharedHit");
+            string? explanation=metric.Kind==BlockContribution.Total?BlockHint(members,rate,turns):null;
+            if(metric.Kind=="summon")
+            {
+                decimal healed=members.Sum(r=>r.ExtraHealing);
+                if(healed>0)
+                {
+                    decimal summoned=members.Sum(r=>r.Block.Summoned);
+                    explanation=(summoned>0?GameLabels.Summon+"  "+FormatContributionAmount("summon",summoned,rate,turns)+"\n":"")+
+                        ModText.Get("source.extraHealing")+"  "+FormatContributionAmount("petHeal",healed,rate,turns);
+                    if(basis!=null)basis+="\n"+explanation;
+                }
+            }
             CardDetails.AddMetricBadges(parent,[metric],battles,source.Owner,source.Id,
                 open:partTitle!=null || family!=null?select:mode==Page.Contributions?Open:null,emphasized:emphasized,
-                explanation:metric.Kind==BlockContribution.Total?BlockHint(members,rate,turns):null,
+                explanation:explanation,
                 configureHint:basis==null?null:target=>ReportHints.Set(target,basis));
         }
     }

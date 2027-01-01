@@ -34,6 +34,7 @@ internal sealed class ReportHints
     }
     private sealed record Details(IReadOnlyList<Detail> Lines,string Action,Control? Anchor);
     private static readonly ConditionalWeakTable<Control,Details> details=new();
+    private static readonly ConditionalWeakTable<Control,Control> detailAreas=new();
     private Details? shownDetails;
     private static readonly ConditionalWeakTable<Control,IReadOnlyList<Share>> shares=new();
     private readonly VBoxContainer shareRows=new() {Name="SupportShares",MouseFilter=Control.MouseFilterEnum.Ignore,Visible=false};
@@ -147,6 +148,23 @@ internal sealed class ReportHints
     {
         Set(target,(string.Join("\n",lines)+"\n"+action).Trim(),beside:beside);
         if(lines.Count>0)details.Add(target,new(lines,action,anchor));
+    }
+
+    // A selection row's button lies behind its text. Keep all clicks, including
+    // right-click inspection, on that button while giving the subtitle its own hint.
+    internal static void SetDetailArea(Control button,Control area,IReadOnlyList<Detail> lines)
+    {
+        if(lines.Count==0)WhenClipped(area);
+        else SetDetails(area,lines,beside:true);
+        area.MouseFilter=Control.MouseFilterEnum.Ignore;
+        button.GuiInput+=input=>
+        {
+            if(input is not InputEventMouseMotion motion)return;
+            if(area.IsVisibleInTree() && Box(area).HasPoint(button.GetGlobalTransformWithCanvas()*motion.Position))
+                detailAreas.AddOrUpdate(button,area);
+            else detailAreas.Remove(button);
+        };
+        button.MouseExited+=()=>detailAreas.Remove(button);
     }
 
     private void DrawDetails(Details data,float width,float height)
@@ -291,6 +309,7 @@ internal sealed class ReportHints
         Control? target=viewport.GuiGetHoveredControl();
         if(target!=null && owner.IsAncestorOf(target))
         {
+            if(detailAreas.TryGetValue(target,out var area) && area.IsVisibleInTree())target=area;
             while(target!=null && !target.HasMeta(Key) && !target.HasMeta(Overflow))target=target.GetParentControl();
         }
         else target=null;

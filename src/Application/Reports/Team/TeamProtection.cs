@@ -3,12 +3,18 @@ using CombatStatistics.Core;
 
 namespace CombatStatistics.Application.Reports;
 
-// Only settled protection for other players. Granted Block is not a third outcome.
+// A grant and its later absorption answer different questions. Keep both out
+// of each other's totals and never count summon healing alongside Summon.
 internal sealed class TeamProtection
 {
+    internal const string ActualKey="actualProtection";
+    internal static bool ActualPart(string kind)=>kind is "prevented" or "equivalentBlock";
+    internal decimal Granted {get;private set;}
+    internal decimal Summoned {get;private set;}
     internal decimal Blocked {get;private set;}
     internal decimal Mitigated {get;private set;}
-    internal decimal Total=>Blocked+Mitigated;
+    internal decimal Actual=>Blocked+Mitigated;
+    internal decimal Total=>Granted+Summoned+Mitigated;
     internal Dictionary<string,decimal> ByRecipient {get;}=new();
 
     internal static TeamProtection? For(IEnumerable<BattleReport> battles,string giver,int round=0)
@@ -20,10 +26,12 @@ internal sealed class TeamProtection
                 !RoundTotals.Available(battle,round))return null;
             foreach(var e in battle.TeamSupport)
             {
-                if(!e.IsRecorded || e.GiverId!=giver || e.Kind is not ("prevented" or "equivalentBlock"))continue;
+                if(!e.IsRecorded || e.GiverId!=giver || !BlockContribution.TeamPart(e.Kind) && !ActualPart(e.Kind))continue;
                 if(round!=0 && e.Round<=0)return null;
                 if(round!=0 && e.Round!=round)continue;
-                if(e.Kind=="prevented")result.Blocked+=e.Amount;
+                if(e.Kind=="prevented"){result.Blocked+=e.Amount;continue;}
+                if(e.Kind=="block")result.Granted+=e.Amount;
+                else if(e.Kind=="summon")result.Summoned+=e.Amount;
                 else result.Mitigated+=e.Amount;
                 result.ByRecipient[e.RecipientId]=result.ByRecipient.GetValueOrDefault(e.RecipientId)+e.Amount;
             }

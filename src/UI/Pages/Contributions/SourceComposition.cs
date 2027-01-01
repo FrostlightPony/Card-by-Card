@@ -29,6 +29,7 @@ internal sealed partial class ContributionPage
             "stars" when row.Credit=>GameLabels.Stars,
             "heal"=>ModText.Get("source.healing"),
             "petHeal"=>ModText.Get("source.petHealing"),
+            "forge"=>GameLabels.Forge,
             "summon"=>GameLabels.SummonAmount,
             "summonLost"=>ModText.Get("block.part.sacrificed"),
             _ when row.Credit && EffectMetrics.IsGain(metric)=>ResourceName(metric,battles),
@@ -154,6 +155,20 @@ internal sealed partial class ContributionPage
         var entries=values.Where(s=>s.Amount!=0).ToList();
         bool canSum=(!rate || turns>0) && entries.Count>1 && entries.Sum(s=>s.Amount)==amount;
         Texture2D? Icon(string key)=>UtilityMetricIcon(key,battles,row.Source.Owner);
+        if(metric=="summon" && row.ExtraHealing>0 && row.Results!=null && (!rate || turns>0))
+        {
+            decimal healed=row.Results.Lines.Where(l=>l.ExtraHealing && (fight==null || l.Battle==fight) &&
+                (round==null || l.Round==round)).Sum(l=>l.Value(row.Credit));
+            if(healed>0 && healed<=amount)
+            {
+                ReportColumns.Heading(host,ModText.Get("source.breakdown",GameLabels.SummonAmount),scope);
+                DrawSum(host,"SummonCompositionFormula",[
+                    (Icon("summon"),GameLabels.Summon,amount-healed),
+                    (Icon("petHeal"),ModText.Get("source.extraHealing"),healed)
+                ],(Icon("summon"),label,amount),turns,grouped:row.Family!=null);
+                return;
+            }
+        }
         if(metric==BlockContribution.Total && (!rate || turns>0))
         {
             BlockContribution BlockOf(ContributionSource item)=>fight==null || round==null && battles.Count==1?item.Block:
